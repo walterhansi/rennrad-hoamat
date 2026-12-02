@@ -100,6 +100,42 @@ a.ib { text-decoration: none; box-sizing: border-box; }
 .chk i { flex: none; width: 16px; height: 7px; border-radius: 4px; background: #fff; box-shadow: inset 0 0 0 2px var(--chk); transform: translateY(-1px); }
 .chk.bad { color: var(--fg); }
 .chk.good i { background: var(--c1); box-shadow: none; }
+.lnk { all: unset; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.lnk:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lnk:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+
+/* Verkehrsauswertung eines Tracks */
+.mix { display: grid; gap: 4px; font-size: 12px; }
+.tracklist li .mix, .tracklist li .profile { grid-column: 1 / -1; }
+.mixbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.mixbar i { display: block; height: 100%; min-width: 2px; }
+.mixleg { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mixleg span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.mixleg i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.mixleg b { color: var(--fg); font-weight: 600; }
+
+/* Höhenprofil */
+.profile { position: relative; display: grid; gap: 2px; }
+.profile .ph { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.profile canvas { width: 100%; height: 110px; display: block; touch-action: pan-y; cursor: crosshair; }
+.profile .tip { position: absolute; top: 20px; padding: 2px 6px; background: var(--fg); color: var(--panel); border-radius: 4px; font-size: 11.5px; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; transform: translateX(-50%); }
+
+/* Ortssuche (oben links unter den Zoomknöpfen) */
+.leaflet-top.leaflet-left { z-index: 1001; }   /* Trefferliste der Ortssuche über dem Bedienfeld */
+.srch { display: grid; gap: 6px; justify-items: start; }
+.srch .ib { width: 34px; height: 34px; border: 2px solid rgba(0,0,0,.2); background-clip: padding-box; }
+.srch-row { display: flex; gap: 6px; align-items: flex-start; position: relative; }
+.srch input { width: min(260px, calc(100vw - 90px)); height: 34px; box-sizing: border-box; font-size: 14px; border: 2px solid rgba(0,0,0,.2); background: var(--panel); }
+.srch-list { position: absolute; top: 38px; left: 40px; width: min(300px, calc(100vw - 70px)); margin: 0; padding: 4px 0; list-style: none; background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.22); font-size: 13px; z-index: 1; }
+.srch-list li { padding: 6px 10px; cursor: pointer; line-height: 1.3; }
+.srch-list li small { display: block; color: var(--muted); font-size: 11.5px; }
+.srch-list li[aria-selected="true"], .srch-list li:hover { background: var(--bg); }
+.srch-list li.info { cursor: default; color: var(--muted); }
+
+/* Kurzmeldung über der Karte */
+#toast { position: absolute; z-index: 1100; top: 12px; left: 50%; transform: translateX(-50%); max-width: min(460px, calc(100% - 24px)); box-sizing: border-box;
+  background: var(--fg); color: var(--panel); padding: 8px 12px; border-radius: 8px; font-size: 13px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
 
 /* Tracks ausblenden: Tracks und Track-Check liegen in eigenen Kartenebenen */
 #map.tracks-hidden .leaflet-tracks-pane, #map.tracks-hidden .leaflet-check-pane, #map.tracks-hidden .wp { visibility: hidden; }
@@ -147,6 +183,7 @@ body.edit-dragging, body.edit-dragging * { cursor: grabbing !important; }
 </head>
 <body>
 <div id="map"></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
 
 <div id="loader" hidden role="status" aria-live="polite">
   <div class="row"><span id="ldIcon"></span><span id="ldText"></span><span id="ldTime"></span></div>
@@ -182,15 +219,21 @@ body.edit-dragging, body.edit-dragging * { cursor: grabbing !important; }
       <p class="note">Routenberechnung: <a href="https://brouter.de" target="_blank" rel="noopener">BRouter</a> mit seinen Rennrad-Profilen. Es kennt die Farben dieser Karte nicht – dafür gibt es den Track-Check.</p>
       <p class="note">In die Karte klicken setzt Punkte. Punkte lassen sich verschieben; ein Klick auf einen Punkt entfernt ihn.</p>
       <div class="stats" id="drawStats">Noch kein Track.</div>
+      <div class="mix" id="drawTraffic" hidden></div>
+      <div class="profile" id="drawProfile" hidden></div>
       <div class="chk" id="drawCheck" hidden></div>
       <div class="row2">
-        <button class="ib" id="drawUndo" type="button" disabled data-icon="undo" title="Letzten Punkt zurücknehmen" aria-label="Letzten Punkt zurücknehmen"></button>
+        <button class="ib" id="drawUndo" type="button" disabled data-icon="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"></button>
+        <button class="ib" id="drawRedo" type="button" disabled data-icon="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen"></button>
+        <button class="ib" id="drawLoop" type="button" disabled data-icon="loop" title="Zurück zum Start: Runde zum Startpunkt schließen" aria-label="Zurück zum Start"></button>
+        <button class="ib" id="drawReverse" type="button" disabled data-icon="reverse" title="Richtung umkehren" aria-label="Richtung umkehren"></button>
         <button class="ib" id="drawClear" type="button" disabled data-icon="trash" title="Track löschen" aria-label="Track löschen"></button>
       </div>
       <div class="row2">
         <input type="text" id="drawName" value="Meine Rennradrunde" aria-label="Name des Tracks" style="flex:1">
         <button class="ib primary" id="drawSave" type="button" disabled data-icon="download" title="Als GPX speichern" aria-label="Als GPX speichern"></button>
       </div>
+      <p class="note">Dein Track wird im Browser gemerkt und ist beim nächsten Öffnen wieder da.</p>
     </div>
   </section>
 
@@ -252,7 +295,7 @@ const DATA_BZ_ASTAT = '1,7751,9.9;2,12809,7.6;3,21950,4.8;4,19737,5.0;5,9202,6.3
 */
 
 /* ======================= 1  Konfiguration ======================= */
-const KEY = { view: 'rennrad-hoamat-ansicht', tileMs: 'rennrad-hoamat-kachel-ms', bz: 'rennrad-hoamat-bz-zaehlstellen' };
+const KEY = { view: 'rennrad-hoamat-ansicht', tileMs: 'rennrad-hoamat-kachel-ms', bz: 'rennrad-hoamat-bz-zaehlstellen', draft: 'rennrad-hoamat-entwurf' };
 
 const MIN_ZOOM = 13;              // ab hier werden Wege angezeigt
 const TILE_Z = 12;                // Ladekachel ca. 6 × 10 km
@@ -273,6 +316,7 @@ const MAX_PER_TILE = 3;           // höchstens 3 Server gleichzeitig je Kachel
 const BAYSIS_WFS = 'https://gisportal-stmb.bayern.de/server/services/WFS/BAYSIS_Verkehrsdaten/MapServer/WFSServer';
 const BZ_WFS = 'https://geoservices1.civis.bz.it/geoserver/p_bz-TransportNetwork/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=p_bz-TransportNetwork:Infrastructures-TrafficCounters&outputFormat=application/json&srsName=EPSG:4326';
 const BROUTER = 'https://brouter.de/brouter';
+const PHOTON = 'https://photon.komoot.io/api/';   // Ortssuche (OpenStreetMap-Daten)
 
 const CACHE_VERSION = 5;          // 5: gesperrte Verbindungsstücke; 4: asphaltierte Zufahrtswege; 3: Radrouten; 2: Merkmale für die Verfeinerung. Ältere Kacheln werden sofort gezeigt und still aufgefrischt
 const OSM_MAX_AGE = 14 * 864e5;   // Wegdaten nach 14 Tagen im Hintergrund auffrischen
@@ -394,6 +438,11 @@ const tileKeyOf = p => lon2x(p[1], TILE_Z) + '/' + lat2y(p[0], TILE_Z);
 const ICON = {
   pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  loop: '<circle cx="6" cy="18" r="2.5"/><path d="M8.5 18H15a5 5 0 0 0 0-10H7"/><path d="m10 5-3 3 3 3"/>',
+  reverse: '<path d="M7 20V4"/><path d="m3 8 4-4 4 4"/><path d="M17 4v16"/><path d="m13 16 4 4 4-4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  chart: '<path d="M3 20h18"/><path d="m3 16 5-6 4 3 4-7 5 6"/>',
   trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
   download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 16v-5"/><path d="m9.5 13.5 2.5-2.5 2.5 2.5"/>',
@@ -947,15 +996,30 @@ async function fetchCountsBox(b) {
   finally { clearTimeout(timer); }
 }
 
-async function fetchRoute(a, b, profile) {
-  const url = `${BROUTER}?lonlats=${a.lng.toFixed(6)},${a.lat.toFixed(6)}|${b.lng.toFixed(6)},${b.lat.toFixed(6)}&profile=${profile}&alternativeidx=0&format=geojson`;
+// Route von a nach b (optional über Zwischenpunkte via und als Alternative Nr. alt 1–3).
+// Der öffentliche BRouter-Server antwortet bei Andrang mit „Please, retry later!“: dann kurz warten und nochmal fragen.
+const ROUTE_RETRY = [1500, 3500, 7000];
+async function fetchRoute(a, b, profile, via = [], alt = 0) {
+  for (let i = 0; ; i++) {
+    try { return await fetchRouteOnce(a, b, profile, via, alt); }
+    catch (e) { if (!e.busy || i >= ROUTE_RETRY.length) throw e; await sleep(ROUTE_RETRY[i]); }
+  }
+}
+async function fetchRouteOnce(a, b, profile, via, alt) {
+  const lonlats = [a, ...via, b].map(p => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join('|');
+  const url = `${BROUTER}?lonlats=${lonlats}&profile=${profile}&alternativeidx=${alt}&format=geojson`;
   const c = new AbortController(), timer = setTimeout(() => c.abort(), 20000);
   try {
     const res = await fetch(url, { signal: c.signal });
-    if (!res.ok) throw new Error((await res.text()).slice(0, 120) || 'Fehler ' + res.status);
+    if (!res.ok) {
+      const txt = (await res.text()).slice(0, 120);
+      if (/retry later/i.test(txt) || res.status === 503 || res.status === 429) { const e = new Error('Routenplaner ist gerade überlastet, bitte gleich nochmal versuchen'); e.busy = true; throw e; }
+      throw new Error(txt || 'Fehler ' + res.status);
+    }
     const j = await res.json();
     return j.features[0].geometry.coordinates.map(q => [q[1], q[0], q[2] != null ? q[2] : null]);
   } catch (e) {
+    if (e.busy) throw e;
     if (/target island|not found|position not mapped/i.test(e.message)) throw new Error('Punkt liegt nicht an einer befahrbaren Straße');
     throw niceError(e, 'Routing-Dienst');
   } finally { clearTimeout(timer); }
@@ -1050,6 +1114,7 @@ function unpackCnt(arr) {
 const tiles = new Map();          // "x/y" → Kachelzustand
 let needed = [];                  // Kacheln der Ansicht, nach Nähe zur Mitte sortiert
 let trackTiles = [];              // Kacheln entlang der Tracks (für den Track-Check)
+let extraTiles = [];              // Kacheln, die die Variantensuche gerade zusätzlich braucht
 let lastServer = '';
 let osmMsAvg = readNumber(KEY.tileMs, 3000);
 
@@ -1064,7 +1129,7 @@ function ensureTile(x, y) {
   const t = tiles.get(key); t.used = Date.now();
   return t;
 }
-const wanted = () => needed.concat(trackTiles.filter(t => !needed.includes(t)));
+const wanted = () => { const w = new Set(needed); for (const t of trackTiles) w.add(t); for (const t of extraTiles) w.add(t); return [...w]; };
 const tileDone = t => t.osmState === 'done' && t.cntState === 'done';
 
 function computeNeeded() {
@@ -1079,17 +1144,21 @@ function computeNeeded() {
   pruneTiles();
 }
 
-// Kacheln entlang aller geprüften Tracks, in Fahrtrichtung
-function computeTrackTiles(lines) {
+// Kacheln entlang von Linien, in Fahrtrichtung
+function tilesAlong(lines, limit = TRACK_TILE_LIMIT) {
   const seen = new Set(), out = [];
   for (const ll of lines) for (const s of sampleLine(ll, 500)) {
     const key = tileKeyOf(s.p);
-    if (seen.has(key) || out.length >= TRACK_TILE_LIMIT) continue;
+    if (seen.has(key) || out.length >= limit) continue;
     seen.add(key);
     const [x, y] = key.split('/').map(Number);
     out.push(ensureTile(x, y));
   }
-  trackTiles = out;
+  return out;
+}
+// Kacheln entlang aller ausgewerteten Tracks
+function computeTrackTiles(lines) {
+  trackTiles = tilesAlong(lines);
   pruneTiles();
 }
 
@@ -1436,7 +1505,7 @@ function onTracksChanged() {
   clearTimeout(tracksTimer);
   tracksTimer = setTimeout(() => {
     trackRev++;
-    computeTrackTiles(checkableTracks().flatMap(linesOf));
+    computeTrackTiles(analysedTracks().flatMap(linesOf));
     pump();
     scheduleCheck(0);
   }, 300);
@@ -1470,7 +1539,7 @@ function addGpx(file) {
     applyTrackVisibility();
     renderGpxList();
     onTracksChanged();
-    map.fitBounds(t.bounds, { padding: [30, 30] });
+    fitInFreeArea(t.bounds);
   };
   reader.onerror = () => setStatus(`${file.name} konnte nicht gelesen werden.`, 'err');
   reader.readAsText(file);
@@ -1493,6 +1562,7 @@ function drawGpxLines(t) {
   t.bounds = L.latLngBounds(all.map(p => [p[0], p[1]]));
   t.meters = t.lines.reduce((s, l) => s + lengthOf(l), 0);
   t.up = ascentOf(all);
+  t.profRev = (t.profRev || 0) + 1;   // Höhenprofil neu berechnen
 }
 
 function renderGpxList() {
@@ -1502,29 +1572,43 @@ function renderGpxList() {
     const li = document.createElement('li');
     li.className = t.visible ? '' : 'off';
     li.innerHTML = `<span title="${esc(t.name)}"><i class="swatchline" style="background:${cssVar('--gpx')}"></i>${esc(t.name)} · ${km(t.meters)}${t.up != null ? ' · ' + fmt(t.up) + ' hm' : ''}</span>
-      ${t.orig ? '<button class="ib sm" type="button" data-a="save"></button><button class="ib sm" type="button" data-a="restore"></button>' : ''}<button class="ib sm" type="button" data-a="vis" aria-pressed="${!t.visible}"></button><button class="ib sm" type="button" data-a="zoom"></button><button class="ib sm" type="button" data-a="del"></button>`;
-    li.style.gridTemplateColumns = `1fr repeat(${t.orig ? 5 : 3}, auto)`;
+      ${t.orig ? '<button class="ib sm" type="button" data-a="save"></button><button class="ib sm" type="button" data-a="restore"></button>' : ''}${t.up != null ? `<button class="ib sm" type="button" data-a="prof" aria-pressed="${!!t.showProfile}"></button>` : ''}<button class="ib sm" type="button" data-a="vis" aria-pressed="${!t.visible}"></button><button class="ib sm" type="button" data-a="zoom"></button><button class="ib sm" type="button" data-a="del"></button>`;
+    li.style.gridTemplateColumns = `1fr repeat(${(t.orig ? 5 : 3) + (t.up != null ? 1 : 0)}, auto)`;
+    if (t.up != null) {
+      const pb = li.querySelector('[data-a=prof]');
+      setIconBtn(pb, 'chart', t.showProfile ? 'Höhenprofil ausblenden' : 'Höhenprofil zeigen');
+      if (t.showProfile) pb.classList.add('on');
+      pb.onclick = () => { t.showProfile = !t.showProfile; renderGpxList(); };
+    }
     if (t.orig) {
       setIconBtn(li.querySelector('[data-a=save]'), 'save', 'Geänderten Track als GPX speichern');
       setIconBtn(li.querySelector('[data-a=restore]'), 'restore', 'Änderungen zurücknehmen');
       li.querySelector('[data-a=save]').onclick = () => saveGpx(t.name + ' (geändert)', t.lines, msg => setStatus(msg));
       li.querySelector('[data-a=restore]').onclick = () => { t.lines = t.orig; t.orig = null; drawGpxLines(t); renderGpxList(); onTracksChanged(); };
     }
+    const mix = trafficSummary(t);
+    if (mix) li.appendChild(mix);
     const chk = checkSummary(t);
     if (chk) li.appendChild(chk);
+    // Höhenprofil: dasselbe Element bleibt erhalten, damit das Zeigen auf der Kurve beim Neuaufbau der Liste nicht abreißt
+    if (t.showProfile && t.up != null) {
+      if (!t.profBox) { t.profBox = document.createElement('div'); t.profBox.className = 'profile'; }
+      li.appendChild(t.profBox);
+    }
     setIconBtn(li.querySelector('[data-a=vis]'), t.visible ? 'eye' : 'eyeOff', t.visible ? 'Diese Datei ausblenden' : 'Diese Datei einblenden');
     setIconBtn(li.querySelector('[data-a=zoom]'), 'target', 'Karte auf diese Datei ausrichten');
     setIconBtn(li.querySelector('[data-a=del]'), 'x', 'Datei entfernen');
     li.querySelector('[data-a=vis]').onclick = () => { t.visible = !t.visible; applyTrackVisibility(); renderGpxList(); onTracksChanged(); };
     li.querySelector('[data-a=zoom]').onclick = () => {
       if (!t.visible) { t.visible = true; applyTrackVisibility(); renderGpxList(); onTracksChanged(); }
-      map.fitBounds(t.bounds, { padding: [30, 30] });
+      fitInFreeArea(t.bounds);
     };
     li.querySelector('[data-a=del]').onclick = () => {
       map.removeLayer(t.group); map.removeLayer(t.checkLayer); gpxTracks.splice(i, 1);
       applyTrackVisibility(); renderGpxList(); onTracksChanged();
     };
     ul.appendChild(li);
+    if (t.showProfile && t.profBox) renderProfile(t.profBox, () => t.lines.length === 1 ? t.lines[0] : t.lines.flat(), 'g' + t.profRev);
   });
 }
 
@@ -1569,18 +1653,91 @@ function redrawTrack() {
   if (busy) txt += ' · berechne Route …';
   if (errs.length) txt += ` · ${errs[0].error}; Abschnitt als Luftlinie (gestrichelt)`;
   $('drawStats').textContent = txt;
-  $('drawUndo').disabled = !drawn.wps.length;
-  $('drawClear').disabled = !drawn.wps.length;
-  $('drawSave').disabled = drawn.wps.length < 2 || busy > 0;
+  const n = drawn.wps.length;
+  $('drawUndo').disabled = !drawHistory.undo.length;
+  $('drawRedo').disabled = !drawHistory.redo.length;
+  $('drawClear').disabled = !n;
+  $('drawReverse').disabled = n < 2;
+  $('drawLoop').disabled = n < 2 || drawn.wps[0].getLatLng().distanceTo(drawn.wps[n - 1].getLatLng()) < 15;
+  $('drawSave').disabled = n < 2 || busy > 0;
+  if (!busy) renderProfile($('drawProfile'), n > 1 ? pts : null);
   applyTrackVisibility();
   onTracksChanged();
+  scheduleDraftSave();
 }
 
 function waypointMarker(latlng, first) {
   const m = L.marker(latlng, { icon: wpIcon(first), draggable: true, keyboard: false, zIndexOffset: 1000 }).addTo(drawn.group);
+  m.on('dragstart', () => remember());
   m.on('dragend', () => { const i = drawn.wps.indexOf(m); if (i > 0) routeSeg(i - 1); if (i < drawn.wps.length - 1) routeSeg(i); });
-  m.on('click', () => removeWaypoint(drawn.wps.indexOf(m)));
+  m.on('click', () => { remember(); removeWaypoint(drawn.wps.indexOf(m)); });
   return m;
+}
+
+/* --- Rückgängig und Wiederholen: Zustand des gezeichneten Tracks vor jeder Änderung merken --- */
+const drawHistory = { undo: [], redo: [] };
+const HISTORY_MAX = 100;
+let drawModeNow = 'fastbike-lowtraffic';   // Routenart, mit der die Abschnitte berechnet sind
+function drawnState() {
+  return {
+    mode: drawModeNow,
+    wps: drawn.wps.map(m => { const p = m.getLatLng(); return [p.lat, p.lng]; }),
+    segs: drawn.segs.map(s => ({ pts: s.pts, error: s.error || null, pending: !!s.pending })),
+  };
+}
+function remember() {
+  drawHistory.undo.push(drawnState());
+  if (drawHistory.undo.length > HISTORY_MAX) drawHistory.undo.shift();
+  drawHistory.redo = [];
+}
+// Zustand wiederherstellen; Abschnitte, die damals noch berechnet wurden oder fehlschlugen, neu berechnen
+function restoreDrawn(st) {
+  drawn.wps.forEach(m => drawn.group.removeLayer(m));
+  if (st.mode && [...$('drawMode').options].some(o => o.value === st.mode)) { $('drawMode').value = st.mode; drawModeNow = st.mode; }
+  drawn.wps = st.wps.map((p, i) => waypointMarker(L.latLng(p[0], p[1]), i === 0));
+  drawn.segs = st.wps.length > 1 ? st.segs.map(s => ({ pts: s.pts || [], error: null, pending: false })) : [];
+  st.segs.forEach((s, i) => { if (i < drawn.segs.length && (s.pending || s.error || !s.pts || s.pts.length < 2)) routeSeg(i); });
+  redrawTrack();
+}
+function undo() { if (!drawHistory.undo.length) return; drawHistory.redo.push(drawnState()); restoreDrawn(drawHistory.undo.pop()); }
+function redo() { if (!drawHistory.redo.length) return; drawHistory.undo.push(drawnState()); restoreDrawn(drawHistory.redo.pop()); }
+
+/* --- Entwurf: der gezeichnete Track bleibt im Browser gespeichert --- */
+let draftTimer = null;
+function scheduleDraftSave() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 400); }
+const r6 = n => Math.round(n * 1e6) / 1e6;
+function saveDraft() {
+  try {
+    if (!drawn.wps.length) { localStorage.removeItem(KEY.draft); return; }
+    const st = drawnState();
+    const pack = pts => pts.map(p => p[2] != null ? [r6(p[0]), r6(p[1]), Math.round(p[2] * 10) / 10] : [r6(p[0]), r6(p[1])]);
+    localStorage.setItem(KEY.draft, JSON.stringify({
+      v: 1, mode: st.mode, name: $('drawName').value, wps: st.wps.map(p => [r6(p[0]), r6(p[1])]),
+      segs: st.segs.map(s => ({ pts: pack(s.pts), redo: s.pending || !!s.error })),
+    }));
+  } catch (e) {}   // Speicher voll oder gesperrt: dann eben ohne Entwurf
+}
+function loadDraft() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY.draft) || 'null'); } catch (e) {}
+  if (!d || d.v !== 1 || !Array.isArray(d.wps) || !d.wps.length) return;
+  if (d.name) $('drawName').value = d.name;
+  restoreDrawn({ mode: d.mode, wps: d.wps, segs: (d.segs || []).map(s => ({ pts: (s.pts || []).map(p => [p[0], p[1], p[2] ?? null]), pending: !!s.redo })) });
+}
+
+/* --- Rundkurs-Werkzeuge --- */
+// Richtung umkehren: Punkte in umgekehrter Reihenfolge, Abschnitte neu berechnen (Einbahnstraßen)
+function reverseTrack() {
+  if (drawn.wps.length < 2) return;
+  remember();
+  const st = drawnState();
+  restoreDrawn({ mode: st.mode, wps: st.wps.reverse(), segs: st.segs.reverse().map(s => ({ pts: s.pts.slice().reverse(), pending: drawModeNow !== 'straight' })) });
+}
+// Zurück zum Start: letzter Abschnitt führt zum Startpunkt
+function closeLoop() {
+  if (drawn.wps.length < 2) return;
+  remember();
+  addWaypoint(drawn.wps[0].getLatLng());
 }
 // Punkt an Stelle i einfügen (zwischen zwei vorhandenen Punkten) und beide Abschnitte neu berechnen
 function insertWaypoint(i, latlng) {
@@ -1595,15 +1752,23 @@ function addWaypoint(latlng) {
   redrawTrack();
 }
 
-// Karte so verschieben, dass der Punkt mitten im freien Teil der Karte liegt (nicht hinter dem Bedienfeld)
-function centerInFreeArea(latlng) {
+// Freier Teil der Karte [x0, y0, x1, y1] in Pixeln: der größte Streifen links, rechts, über oder unter dem Bedienfeld
+function freeArea() {
   const m = mapEl.getBoundingClientRect(), p = $('panel').getBoundingClientRect();
   const W = m.width, H = m.height;
   const l = Math.max(0, p.left - m.left), r = Math.min(W, p.right - m.left), t = Math.max(0, p.top - m.top), b = Math.min(H, p.bottom - m.top);
-  // freie Streifen links, rechts, über und unter dem Bedienfeld – der größte gewinnt
   const free = p.width && p.height ? [[0, 0, l, H], [r, 0, W, H], [0, 0, W, t], [0, b, W, H]] : [[0, 0, W, H]];
-  const [x0, y0, x1, y1] = free.reduce((best, f) => (f[2] - f[0]) * (f[3] - f[1]) > (best[2] - best[0]) * (best[3] - best[1]) ? f : best);
+  return free.reduce((best, f) => (f[2] - f[0]) * (f[3] - f[1]) > (best[2] - best[0]) * (best[3] - best[1]) ? f : best);
+}
+// Karte so verschieben, dass der Punkt mitten im freien Teil der Karte liegt (nicht hinter dem Bedienfeld)
+function centerInFreeArea(latlng) {
+  const [x0, y0, x1, y1] = freeArea();
   map.panBy(map.latLngToContainerPoint(latlng).subtract([(x0 + x1) / 2, (y0 + y1) / 2]));
+}
+// Ausschnitt so wählen, dass die Fläche im freien Teil der Karte liegt
+function fitInFreeArea(bounds, maxZoom = 17) {
+  const [x0, y0, x1, y1] = freeArea(), s = map.getSize();
+  map.fitBounds(bounds, { paddingTopLeft: [x0 + 30, y0 + 30], paddingBottomRight: [s.x - x1 + 30, s.y - y1 + 30], maxZoom });
 }
 
 function removeWaypoint(i) {
@@ -1640,9 +1805,11 @@ ${lines.map(seg).join('\n')}
 `;
 }
 
+const gpxFileName = name => (name.replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '-') || 'Rennradrunde') + '.gpx';
+
 // GPX-Datei speichern: Speicherort wählen, wo der Browser das kann, sonst in den Download-Ordner
 async function saveGpx(name, lines, report) {
-  const fileName = name.replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '-') + '.gpx';
+  const fileName = gpxFileName(name);
   const blob = new Blob([buildGpx(name, lines)], { type: 'application/gpx+xml' });
   if (window.showSaveFilePicker) {
     try {
@@ -1717,7 +1884,7 @@ function beginDrawnDrag(ll) {
   let best = -1, bd = Infinity;
   drawn.segs.forEach((s, i) => { const d = lineDist([ll.lat, ll.lng], s.pts); if (d < bd) { bd = d; best = i; } });
   if (best < 0) return null;
-  return { a: drawn.wps[best].getLatLng(), b: drawn.wps[best + 1].getLatLng(), finish: m => insertWaypoint(best + 1, m) };
+  return { a: drawn.wps[best].getLatLng(), b: drawn.wps[best + 1].getLatLng(), finish: m => { remember(); insertWaypoint(best + 1, m); } };
 }
 
 // GPX-Datei: den markierten Abschnitt über den neuen Punkt neu berechnen
@@ -1843,15 +2010,34 @@ function initTracks() {
   map.on('click', e => {
     if (!drawn.on || Date.now() - dragEndedAt < 400) return;   // Ende eines Ziehens ist kein neuer Punkt
     if (!show.draw || tracksHidden || peeking) { show.draw = true; tracksHidden = false; peeking = false; } // wer weiterzeichnet, will den Track sehen
+    remember();
     addWaypoint(e.latlng);
     centerInFreeArea(e.latlng);                                 // Karte auf den neuen Punkt zentrieren
   });
   map.on('popupopen', () => { if (drawn.on) map.closePopup(); }); // beim Zeichnen keine Popups
-  $('drawUndo').addEventListener('click', () => removeWaypoint(drawn.wps.length - 1));
+  $('drawUndo').addEventListener('click', undo);
+  $('drawRedo').addEventListener('click', redo);
+  $('drawLoop').addEventListener('click', closeLoop);
+  $('drawReverse').addEventListener('click', reverseTrack);
+  // Rückgängig/Wiederholen auch mit der Tastatur (nicht beim Tippen in einem Eingabefeld)
+  window.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+  });
   confirmClick($('drawClear'), 'Track wirklich löschen', () => {
+    remember();
     drawn.wps.forEach(m => drawn.group.removeLayer(m)); drawn.wps = []; drawn.segs = []; redrawTrack();
   });
-  $('drawMode').addEventListener('change', () => drawn.segs.forEach((s, i) => routeSeg(i)));
+  drawModeNow = $('drawMode').value;
+  $('drawMode').addEventListener('change', () => {
+    if (drawn.segs.length) remember();       // merkt noch die alte Routenart
+    drawModeNow = $('drawMode').value;
+    drawn.segs.forEach((s, i) => routeSeg(i));
+    scheduleDraftSave();
+  });
+  $('drawName').addEventListener('input', scheduleDraftSave);
   $('drawSave').addEventListener('click', saveDrawnGpx);
 
   $('gpxOpen').addEventListener('click', () => $('gpxFile').click());
@@ -1906,24 +2092,432 @@ function initPeek() {
   window.addEventListener('blur', () => { if (peeking) { peeking = false; applyTrackVisibility(); } });
 }
 
+/* --- Kurzmeldung über der Karte (im freien Teil, nicht hinter dem Bedienfeld) --- */
+let toastTimer = null;
+function toast(msg, ms = 7000) {
+  const el = $('toast');
+  el.textContent = msg; el.hidden = false;
+  const [x0, , x1] = freeArea();
+  el.style.left = ((x0 + x1) / 2) + 'px';
+  el.style.maxWidth = Math.max(220, Math.min(460, x1 - x0 - 24)) + 'px';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+/* --- Ortssuche (oben links) --- */
+let searchPin = null;
+function initSearch() {
+  const SearchControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() {
+      const box = L.DomUtil.create('div', 'srch');
+      box.innerHTML = `<div class="srch-row">
+          <button class="ib" type="button" id="srchBtn" aria-expanded="false"></button>
+          <input type="search" id="srchIn" placeholder="Ort, Straße, Berg …" autocomplete="off" enterkeyhint="search" hidden
+            aria-label="Ort suchen" role="combobox" aria-expanded="false" aria-controls="srchList" aria-autocomplete="list">
+          <ul class="srch-list" id="srchList" role="listbox" hidden></ul>
+        </div>`;
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.disableScrollPropagation(box);
+      return box;
+    },
+  });
+  new SearchControl().addTo(map);
+  setIconBtn($('srchBtn'), 'search', 'Ort suchen');
+  const inp = $('srchIn'), list = $('srchList'), btn = $('srchBtn');
+  let results = [], sel = -1, timer = null, ctrl = null;
+  const closeList = () => { list.hidden = true; inp.setAttribute('aria-expanded', 'false'); };
+  const setOpen = on => {
+    inp.hidden = !on; btn.setAttribute('aria-expanded', String(on));
+    if (on) { inp.focus(); inp.select(); } else closeList();
+  };
+  btn.addEventListener('click', () => setOpen(inp.hidden));
+  const info = text => { list.innerHTML = `<li class="info">${esc(text)}</li>`; list.hidden = false; };
+  const paint = () => {
+    list.innerHTML = '';
+    results.forEach((r, i) => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option'); li.id = 'srchOpt' + i;
+      li.setAttribute('aria-selected', String(i === sel));
+      li.innerHTML = `${esc(r.name)}${r.detail ? `<small>${esc(r.detail)}</small>` : ''}`;
+      li.addEventListener('mousedown', e => e.preventDefault());   // Eingabefeld behält den Fokus
+      li.addEventListener('click', () => choose(i));
+      list.appendChild(li);
+    });
+    list.hidden = false; inp.setAttribute('aria-expanded', 'true');
+    if (sel >= 0) inp.setAttribute('aria-activedescendant', 'srchOpt' + sel); else inp.removeAttribute('aria-activedescendant');
+  };
+  const label = p => {
+    const name = p.name || [p.street, p.housenumber].filter(Boolean).join(' ') || p.city || '';
+    const parts = [];
+    for (const v of [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : null, p.city || p.town || p.village, p.county, p.state, p.country !== 'Deutschland' ? p.country : null])
+      if (v && v !== name && !parts.includes(v)) parts.push(v);
+    return { name, detail: parts.slice(0, 3).join(', ') };
+  };
+  const run = async q => {
+    if (ctrl) ctrl.abort();
+    ctrl = new AbortController();
+    const c = map.getCenter();
+    try {
+      const res = await fetch(`${PHOTON}?q=${encodeURIComponent(q)}&lang=de&limit=7&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}`, { signal: ctrl.signal });
+      if (!res.ok) throw new Error('Fehler ' + res.status);
+      const j = await res.json();
+      results = (j.features || []).map(f => ({ ...label(f.properties || {}), ll: L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), ext: f.properties.extent }))
+        .filter(r => r.name);
+      sel = results.length ? 0 : -1;
+      if (results.length) paint(); else info('Nichts gefunden.');
+    } catch (e) { if (e.name !== 'AbortError') info('Ortssuche nicht erreichbar – Internetverbindung prüfen.'); }
+  };
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length < 3) { results = []; closeList(); return; }
+    timer = setTimeout(() => run(q), 300);
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!results.length) return;
+      e.preventDefault();
+      sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
+      paint();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (results[sel] && !list.hidden) choose(sel); else if (inp.value.trim().length >= 2) run(inp.value.trim());
+    } else if (e.key === 'Escape') { setOpen(false); btn.focus(); }
+  });
+  inp.addEventListener('blur', () => setTimeout(closeList, 150));
+  inp.addEventListener('focus', () => { if (results.length) paint(); });
+  const choose = i => {
+    const r = results[i];
+    closeList(); inp.blur();
+    if (r.ext) fitInFreeArea(L.latLngBounds([r.ext[1], r.ext[0]], [r.ext[3], r.ext[2]]), 15);
+    else { map.setView(r.ll, Math.max(map.getZoom(), 14), { animate: false }); centerInFreeArea(r.ll); }
+    if (searchPin) map.removeLayer(searchPin);
+    const pin = searchPin = L.circleMarker(r.ll, { renderer: checkRenderer, radius: 9, color: '#fff', weight: 3, fillColor: cssVar('--accent'), fillOpacity: 1, interactive: false }).addTo(map);
+    setTimeout(() => { if (searchPin === pin) { map.removeLayer(pin); searchPin = null; } }, 8000);
+  };
+}
+
+/* --- Höhenprofil --- */
+// Farbe nach Steigung (über 100 m gemittelt), wie bei gängigen Routenplanern
+const GRADE_COLORS = [[3, '#62b98d'], [6, '#e8c22b'], [9, '#e0612f'], [Infinity, '#b3202a']];
+const gradeColor = g => GRADE_COLORS.find(([lim]) => Math.abs(g) < lim)[1];
+const PROF = { h: 110, l: 36, r: 6, t: 6, b: 16 };
+const kmDec = m => (m / 1000).toFixed(1).replace('.', ',');
+function profileData(pts) {
+  const d = [0];
+  for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + dist(pts[i - 1], pts[i]));
+  const total = d[d.length - 1], known = [];
+  for (let i = 0; i < pts.length; i++) if (pts[i][2] != null && !isNaN(pts[i][2])) known.push(i);
+  if (known.length < 2 || total < 200) return null;
+  // gleichmäßig abtasten (höchstens ~600 Stützstellen), Höhe zwischen bekannten Punkten linear
+  const step = Math.max(10, total / 600), n = Math.floor(total / step) + 1, xs = [], raw = [];
+  let j = 0;
+  for (let k = 0; k < n; k++) {
+    const s = Math.min(total, k * step);
+    while (j < known.length - 2 && d[known[j + 1]] < s) j++;
+    const a = known[j], b = known[j + 1];
+    raw.push(s <= d[a] ? pts[a][2] : s >= d[b] ? pts[b][2] : pts[a][2] + (pts[b][2] - pts[a][2]) * (s - d[a]) / ((d[b] - d[a]) || 1));
+    xs.push(s);
+  }
+  // glätten gegen Messrauschen, Steigung über ±50 m
+  const w = Math.max(1, Math.round(40 / step)), h = Math.max(1, Math.round(50 / step)), es = [], gs = [];
+  for (let k = 0; k < n; k++) { let s = 0, c = 0; for (let q = Math.max(0, k - w); q <= Math.min(n - 1, k + w); q++) { s += raw[q]; c++; } es.push(s / c); }
+  let maxG = 0, maxGAt = 0;
+  for (let k = 0; k < n; k++) {
+    const a = Math.max(0, k - h), b = Math.min(n - 1, k + h), g = xs[b] > xs[a] ? (es[b] - es[a]) / (xs[b] - xs[a]) * 100 : 0;
+    gs.push(g);
+    if (g > maxG) { maxG = g; maxGAt = xs[k]; }
+  }
+  return { pts, d, total, step, xs, es, gs, min: Math.min(...raw), max: Math.max(...raw), maxG, maxGAt };
+}
+// Kartenposition bei Strecke s (Meter ab Start)
+function profilePoint(pd, s) {
+  const d = pd.d;
+  let lo = 0, hi = d.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] <= s) lo = m; else hi = m; }
+  const f = d[hi] > d[lo] ? Math.max(0, Math.min(1, (s - d[lo]) / (d[hi] - d[lo]))) : 0, a = pd.pts[lo], b = pd.pts[hi];
+  return L.latLng(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f);
+}
+// src: Punkte oder Funktion, die sie liefert; key: gleicher Schlüssel = gleiche Punkte, nicht neu rechnen
+function renderProfile(box, src, key) {
+  if (!(key && box._key === key && box._pd)) {
+    const pts = typeof src === 'function' ? src() : src;
+    box._pd = pts && pts.length > 1 ? profileData(pts) : null;
+    box._key = key;
+  }
+  const pd = box._pd;
+  box.hidden = !pd;
+  if (!pd) { if (box._init) hideProfileMarker(); return; }
+  if (!box._init) initProfileBox(box);
+  box.querySelector('.ph').textContent = `Höhenprofil · ${fmt(pd.min)}–${fmt(pd.max)} m`
+    + (pd.maxG >= 1 ? ` · steilster Anstieg ${Math.round(pd.maxG)} % (bei km ${kmDec(pd.maxGAt)})` : '');
+  if (box._hover != null && box._hover >= pd.xs.length) box._hover = null;
+  drawProfile(box);
+}
+let profMarker = null, profTouchTimer = null;
+function hideProfileMarker() { if (profMarker) { map.removeLayer(profMarker); profMarker = null; } }
+function initProfileBox(box) {
+  box._init = true;
+  box.innerHTML = '<div class="ph"></div><canvas title="Farbe = Steigung: grün bis 3 %, gelb bis 6 %, orange bis 9 %, rot darüber. Zeigen markiert die Stelle auf der Karte, Klicken holt sie in die Mitte."></canvas><div class="tip" hidden></div>';
+  const cv = box.querySelector('canvas'), tip = box.querySelector('.tip');
+  const indexAt = e => {
+    const pd = box._pd, r = cv.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (e.clientX - r.left - PROF.l) / (r.width - PROF.l - PROF.r)));
+    return { k: Math.min(pd.xs.length - 1, Math.round(f * pd.total / pd.step)), x: e.clientX - r.left, w: r.width };
+  };
+  const show = e => {
+    const pd = box._pd;
+    if (!pd) return;
+    clearTimeout(profTouchTimer);
+    const { k, x, w } = indexAt(e), ll = profilePoint(pd, pd.xs[k]);
+    if (!profMarker) profMarker = L.circleMarker(ll, { renderer: checkRenderer, radius: 7, color: '#fff', weight: 3, fillColor: '#1d2420', fillOpacity: 1, interactive: false }).addTo(map);
+    else profMarker.setLatLng(ll);
+    box._hover = k;
+    drawProfile(box);
+    tip.hidden = false;
+    tip.textContent = `km ${kmDec(pd.xs[k])} · ${fmt(pd.es[k])} m · ${Math.round(pd.gs[k])} %`;
+    tip.style.left = Math.max(60, Math.min(w - 60, x)) + 'px';
+  };
+  const hide = () => { hideProfileMarker(); box._hover = null; tip.hidden = true; drawProfile(box); };
+  cv.addEventListener('pointermove', show);
+  cv.addEventListener('pointerdown', show);
+  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); else { clearTimeout(profTouchTimer); profTouchTimer = setTimeout(hide, 4000); } });
+  cv.addEventListener('pointercancel', hide);
+  cv.addEventListener('click', e => { if (box._pd) centerInFreeArea(profilePoint(box._pd, box._pd.xs[indexAt(e).k])); });
+}
+function drawProfile(box) {
+  const pd = box._pd, cv = box.querySelector('canvas');
+  if (!pd || !cv) return;
+  const w = cv.clientWidth, H = PROF.h;
+  if (!w) return;                                         // Bereich eingeklappt: beim Aufklappen neu zeichnen
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, H);
+  const range = Math.max(60, pd.max - pd.min), lo = Math.floor((pd.min - range * 0.08) / 10) * 10, hi = Math.ceil((pd.max + range * 0.08) / 10) * 10;
+  const X = s => PROF.l + s / pd.total * (w - PROF.l - PROF.r), Y = e => PROF.t + (hi - e) / (hi - lo) * (H - PROF.t - PROF.b), base = H - PROF.b;
+  const muted = cssVar('--muted'), line = cssVar('--line'), fg = cssVar('--fg');
+  // Hilfslinien bei höchstem und tiefstem Punkt
+  ctx.font = '10px ' + cssVar('--font'); ctx.fillStyle = muted; ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const e of [pd.max, pd.min]) {
+    ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.moveTo(PROF.l, Math.round(Y(e)) + 0.5); ctx.lineTo(w - PROF.r, Math.round(Y(e)) + 0.5); ctx.stroke();
+    ctx.fillText(fmt(e) + ' m', PROF.l - 4, Y(e));
+  }
+  ctx.setLineDash([]);
+  // Fläche, eingefärbt nach Steigung
+  for (let k = 1; k < pd.xs.length; k++) {
+    ctx.fillStyle = gradeColor(pd.gs[k]);
+    ctx.beginPath();
+    ctx.moveTo(X(pd.xs[k - 1]), Y(pd.es[k - 1])); ctx.lineTo(X(pd.xs[k]) + 0.6, Y(pd.es[k])); ctx.lineTo(X(pd.xs[k]) + 0.6, base); ctx.lineTo(X(pd.xs[k - 1]), base);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.beginPath(); ctx.strokeStyle = fg; ctx.lineWidth = 1.5; ctx.lineJoin = 'round';
+  pd.xs.forEach((s, k) => k ? ctx.lineTo(X(s), Y(pd.es[k])) : ctx.moveTo(X(s), Y(pd.es[k])));
+  ctx.stroke();
+  // Kilometer unten
+  ctx.fillStyle = muted; ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left'; ctx.fillText('0', PROF.l, H - 3);
+  ctx.textAlign = 'center'; ctx.fillText(kmDec(pd.total / 2), X(pd.total / 2), H - 3);
+  ctx.textAlign = 'right'; ctx.fillText(km(pd.total), w - PROF.r, H - 3);
+  // Stelle, auf die gerade gezeigt wird
+  if (box._hover != null) {
+    const x = Math.round(X(pd.xs[box._hover])) + 0.5;
+    ctx.strokeStyle = fg; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, PROF.t); ctx.lineTo(x, base); ctx.stroke();
+    ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(x, Y(pd.es[box._hover]), 3.5, 0, 2 * Math.PI); ctx.fill();
+  }
+}
+const drawAllProfiles = () => requestAnimationFrame(() => document.querySelectorAll('.profile').forEach(drawProfile));
+
+/* --- Bessere Variante suchen --- */
+// An einer Track-Check-Stelle probiert der Routenplaner Umwege (über Zwischenpunkte links und rechts der Stelle und
+// seine eigenen Alternativrouten). Jede Variante wird mit den Wegdaten dieser Karte bewertet:
+// Oberste Regel: nur rennradgeeignete Wege. Meter auf ungeeignetem Belag oder auf einem Weg ohne Rennrad-Einstufung
+// (Schotter, Feldweg, Pflaster …) kosten so viel, dass dafür fast jeder Umweg in Kauf genommen wird.
+// Danach zählt der Verkehr: ausgeschaltete Klassen kosten mehr, eingeschaltete je nach Verkehr wenig.
+const VARIANT_W = { '1': 1, '1b': 1.25, '2': 1.1, '3': 1.5, '4': 2.2, '5': 3.5 };
+const VARIANT_BAD = 60, VARIANT_OFF = 6, VARIANT_UNKNOWN = 2.5;
+const VIA_OFFSETS = [300, 700, 1300, 2000];   // Zwischenpunkte so weit links und rechts der Stelle
+const VARIANT_REACH = 1500;                   // GPX: so weit vor und nach der Stelle neu berechnen
+const VARIANT_MAX_RUNS = 5;                   // „alle“: höchstens so viele Stellen auf einmal
+let variantBusy = false;
+
+function costOf(ll, data, on, tol) {
+  const S = sampleLine(ll, 20);
+  let cost = 0, off = 0, bad = 0, len = 0;
+  for (let i = 1; i < S.length; i++) {
+    const ds = S[i].s - S[i - 1].s, p = S[i].p;
+    len += ds;
+    if (!data.ready.has(tileKeyOf(p))) { cost += ds * VARIANT_UNKNOWN; continue; }
+    // ungeeigneter Belag zählt immer als ungeeignet, auch wenn „Belag ungeeignet“ in der Legende eingeschaltet ist
+    const hit = data.grid.near(p, tol, seg => on.has(seg.data.k) && seg.data.k !== '6');
+    if (hit) { cost += ds * (VARIANT_W[hit.data.k] || 1.5); continue; }
+    off += ds;
+    const any = data.grid.near(p, tol, seg => seg.data.k !== '6');
+    if (any) cost += ds * VARIANT_OFF; else { cost += ds * VARIANT_BAD; bad += ds; }
+  }
+  return { cost, off, bad, len };
+}
+async function runLimited(tasks, n, onDone) {
+  const out = new Array(tasks.length);
+  let next = 0, done = 0;
+  const worker = async () => { while (next < tasks.length) { const i = next++; try { out[i] = await tasks[i](); } catch (e) { out[i] = null; } if (onDone) onDone(++done, tasks.length); } };
+  await Promise.all(Array.from({ length: Math.min(n, tasks.length) }, worker));
+  return out;
+}
+async function waitRoutes(ms = 30000) { const t0 = Date.now(); while (drawn.segs.some(s => s.pending) && Date.now() - t0 < ms) await sleep(200); }
+// Zwischenpunkte quer zur Stelle
+function viaPoints(mid, a, b) {
+  const kx = 111320 * Math.cos(rad(mid[0]));
+  const vx = (b[1] - a[1]) * kx, vy = (b[0] - a[0]) * M_LAT, n = Math.hypot(vx, vy) || 1;
+  const nx = -vy / n, ny = vx / n, out = [];
+  for (const d of VIA_OFFSETS) for (const sg of [1, -1]) out.push(L.latLng(mid[0] + sg * d * ny / M_LAT, mid[1] + sg * d * nx / kx));
+  return out;
+}
+// Punkt der Linie r, der am weitesten von der Linie cur entfernt liegt
+function farthestFrom(r, cur) {
+  let best = null, bd = 0;
+  for (let i = 0; i < r.length; i += 4) { const d = lineDist(r[i], cur); if (d > bd) { bd = d; best = r[i]; } }
+  return { p: best, d: bd };
+}
+// Lage einer Track-Check-Stelle auf der (inzwischen vielleicht geänderten) Linie: Strecke ab Start bis Anfang und Ende
+function locateRun(line, run) {
+  const cum = cumOf(line);
+  const proj = p => { let best = 0, bd = Infinity; for (let i = 0; i < line.length - 1; i++) { const d = segDist(p, line[i], line[i + 1]); if (d < bd) { bd = d; best = i; } } return { s: cum[best] + Math.min(dist(line[best], p), cum[best + 1] - cum[best]), d: bd }; };
+  const a = proj(run.pts[0]), b = proj(run.pts[run.pts.length - 1]), m = proj(run.pts[run.pts.length >> 1]);
+  return { s0: Math.min(a.s, b.s), s1: Math.max(a.s, b.s), d: Math.max(a.d, b.d, m.d), cum };
+}
+
+// Eine Stelle verbessern. Ergebnis: { ok, offBefore, offAfter, badBefore, badAfter, dLen } oder { ok: false, why }
+async function improveRun(t, run, progress) {
+  const on = new Set(WAY_CLASSES.filter(classOn));
+  const mid = run.pts[run.pts.length >> 1];
+  let A, B, cur, mode, si = -1, ia = 0, ib = 0, line = null;
+  if (t.kind === 'draw') {
+    if (drawModeNow === 'straight') return { ok: false, why: 'straight' };
+    await waitRoutes();
+    let bd = Infinity;
+    drawn.segs.forEach((s, i) => { const d = lineDist(mid, s.pts); if (d < bd) { bd = d; si = i; } });
+    if (si < 0 || bd > 40) return { ok: false, why: 'gone' };            // Stelle gibt es nicht mehr
+    A = drawn.wps[si].getLatLng(); B = drawn.wps[si + 1].getLatLng(); cur = drawn.segs[si].pts; mode = drawModeNow;
+  } else {
+    line = t.lines[run.li];
+    if (!line) return { ok: false, why: 'gone' };
+    const loc = locateRun(line, run);
+    if (loc.d > 40) return { ok: false, why: 'gone' };
+    const idxAt = (s, after) => { let k = after ? line.length - 1 : 0; for (let i = 0; i < line.length; i++) { if (!after && loc.cum[i] <= s) k = i; if (after && loc.cum[i] >= s) { k = i; break; } } return k; };
+    ia = idxAt(loc.s0 - VARIANT_REACH, false); ib = idxAt(loc.s1 + VARIANT_REACH, true);
+    if (ib <= ia) return { ok: false, why: 'gone' };
+    A = L.latLng(line[ia][0], line[ia][1]); B = L.latLng(line[ib][0], line[ib][1]); cur = line.slice(ia, ib + 1);
+    mode = drawModeNow === 'straight' ? 'fastbike-verylowtraffic' : drawModeNow;
+  }
+  // Varianten berechnen lassen
+  // Nacheinander, nicht gleichzeitig: der öffentliche Routenplaner verträgt keinen Ansturm
+  const vias = viaPoints(mid, run.pts[0], run.pts[run.pts.length - 1]);
+  let busy = 0;
+  const safe = f => async () => { try { return await f(); } catch (e) { if (e.busy) busy++; return null; } };
+  const tasks = [
+    ...vias.map(v => safe(async () => ({ r: await fetchRoute(A, B, mode, [v]), via: v }))),
+    ...(t.kind === 'draw' ? [1, 2] : [0, 1]).map(alt => safe(async () => ({ r: await fetchRoute(A, B, mode, [], alt), alt: true }))),
+  ];
+  let cands = (await runLimited(tasks, 1, (d, n) => progress(`Variante ${d} von ${n} berechnet …`))).filter(c => c && c.r && c.r.length > 1);
+  if (!cands.length && busy) return { ok: false, why: 'busy' };
+  if (t.kind === 'draw') {
+    // Alternativrouten lassen sich im gezeichneten Track nur über einen Zwischenpunkt abbilden: den, der am weitesten abweicht
+    cands = cands.map(c => { if (!c.alt) return c; const f = farthestFrom(c.r, cur); return f.d > 30 ? { ...c, via: L.latLng(f.p[0], f.p[1]) } : null; }).filter(Boolean);
+  }
+  if (!cands.length) return { ok: false, why: 'none' };
+  // Wege entlang aller Varianten laden und bewerten
+  progress('Lade Wege für die Bewertung …');
+  extraTiles = tilesAlong([cur, ...cands.map(c => c.r)], 60);
+  pump();
+  const t0 = Date.now();
+  while (Date.now() - t0 < 25000 && extraTiles.some(x => x.osmState !== 'done')) await sleep(300);
+  const data = buildGrid([cur, ...cands.map(c => c.r)], [...trackTiles, ...extraTiles]);
+  const before = costOf(cur, data, on, CHECK_TOL[t.kind]);
+  // besser heißt: weniger ungeeigneter Belag – oder gleich wenig davon und weniger Strecke abseits eingeschalteter Wege
+  const good = c => c.bad <= before.bad && (c.bad < before.bad - 20 || c.off < before.off - 25)
+    && c.cost < before.cost * 0.97 && c.len < before.len * 3 + 5000;
+  const ranked = cands.map(c => ({ ...c, ...costOf(c.r, data, on, CHECK_TOL.draw) })).filter(good).sort((a, b) => a.cost - b.cost);
+  for (const c of ranked) {
+    if (t.kind === 'draw') {
+      let best = c;
+      if (c.alt) {
+        // nachprüfen, wie die Route über den Zwischenpunkt tatsächlich verläuft
+        try { const r = await fetchRoute(A, B, mode, [c.via]); best = { ...c, r, ...costOf(r, data, on, CHECK_TOL.draw) }; } catch (e) { continue; }
+        if (!good(best)) continue;
+      }
+      // Zwischenpunkt auf die Straße setzen (nächster Punkt der Variante), nicht mitten ins Feld
+      let wp = best.r[0], wd = Infinity;
+      for (const p of best.r) { const d = dist(p, [best.via.lat, best.via.lng]); if (d < wd) { wd = d; wp = p; } }
+      remember();
+      insertWaypoint(si + 1, L.latLng(wp[0], wp[1]));
+      await waitRoutes();
+      return { ok: true, offBefore: before.off, offAfter: best.off, badBefore: before.bad, badAfter: best.bad, dLen: best.len - before.len };
+    }
+    const next = spliceRoute(line, ia, ib, c.r, REROUTE_TOL);
+    if (!next) continue;
+    if (!t.orig) t.orig = t.lines.map(l => l.slice());
+    t.lines[run.li] = next;
+    drawGpxLines(t); renderGpxList(); onTracksChanged();
+    return { ok: true, offBefore: before.off, offAfter: c.off, badBefore: before.bad, badAfter: c.bad, dLen: c.len - before.len };
+  }
+  return { ok: false, why: 'none' };
+}
+
+// Mehrere Stellen nacheinander verbessern (die längsten zuerst) und das Ergebnis melden
+async function improveTrack(t, runs) {
+  if (variantBusy || !runs.length) return;
+  if (t.kind === 'draw' && drawModeNow === 'straight') { toast('Bei „Luftlinie“ gibt es keine Varianten. Wähle oben eine Routenart „Straßen folgen“.'); return; }
+  variantBusy = true; showCheckSummaries();
+  let improved = 0, offBefore = 0, offAfter = 0, badBefore = 0, badAfter = 0, dLen = 0, busy = 0;
+  try {
+    for (let i = 0; i < runs.length; i++) {
+      const pre = runs.length > 1 ? `Stelle ${i + 1} von ${runs.length}: ` : '';
+      toast(pre + 'Suche bessere Variante …', 120000);
+      const r = await improveRun(t, runs[i], msg => toast(pre + msg, 120000));
+      if (r.ok) { improved++; offBefore += r.offBefore; offAfter += r.offAfter; badBefore += r.badBefore; badAfter += r.badAfter; dLen += r.dLen; }
+      else if (r.why === 'busy') busy++;
+    }
+  } catch (e) {
+    toast(`Variantensuche abgebrochen: ${e.message}`);
+    return;
+  } finally {
+    extraTiles = []; variantBusy = false; showCheckSummaries();
+  }
+  const undoHint = t.kind === 'draw' ? ' Rückgängig mit dem Pfeil oder Strg+Z.' : ' Zurück zum Original mit dem Pfeil in der Dateiliste.';
+  const busyHint = busy ? ` ${busy === runs.length ? 'Der' : 'Bei ' + busy + (busy === 1 ? ' Stelle war der' : ' Stellen war der')} Routenplaner überlastet – in einer Minute nochmal versuchen.` : '';
+  if (improved) toast(`${runs.length > 1 ? `${improved} von ${runs.length} Stellen verbessert. ` : 'Variante übernommen. '}${badBefore >= 20 ? `Kein Rennradweg (Schotter, Pflaster …) jetzt ${km(badAfter)} statt ${km(badBefore)}; abseits` : 'Abseits'} eingeschalteter Wege ${km(offAfter)} statt ${km(offBefore)}, Strecke ${dLen >= 0 ? '+' : '−'}${km(Math.abs(dLen))}.${undoHint}${busyHint}`, 12000);
+  else if (busy === runs.length) toast('Der Routenplaner (BRouter) ist gerade überlastet. Bitte in einer Minute nochmal versuchen.', 10000);
+  else if (busy) toast('Keine bessere Variante gefunden.' + busyHint, 10000);
+  else toast('Keine bessere Variante gefunden: Die Umwege wären zu lang oder führen auch nicht über eingeschaltete Wege. Du kannst die Markierung selbst auf einen anderen Weg ziehen.', 10000);
+}
+
 /* ======================= 12  Track-Check ======================= */
 // Markiert weiß mit blauem Rand, wo ein angezeigter Track nicht über einen in der Legende eingeschalteten Weg führt.
 let trackRev = 0, checkTimer = null, checkCache = { sig: '', data: null };
 const classOn = id => map.hasLayer(groups[id]);
 
-// Geprüft werden die angezeigten Tracks; der gezeichnete erst, wenn alle Abschnitte berechnet sind
-function checkableTracks() {
-  if (!show.check) return [];
+// Ausgewertet (Verkehrsanteile) werden die angezeigten Tracks; der gezeichnete erst, wenn alle Abschnitte berechnet sind.
+// Markiert (Track-Check) wird nur, wenn der Track-Check in der Legende eingeschaltet ist.
+function analysedTracks() {
   return allTracks().filter(t => trackShown(t) && hasTrack(t) && (t.kind !== 'draw' || !drawn.segs.some(s => s.pending)));
 }
 const linesOf = t => t.kind === 'draw' ? [trackPoints()] : t.lines;
 function scheduleCheck(ms = 600) { clearTimeout(checkTimer); checkTimer = setTimeout(runCheck, ms); }
 
-// Wege in einem Korridor von gut 1 km um die Tracks einstufen und für die Abstandssuche aufbereiten
+// Wege entlang der Tracks: zwischengespeichert, solange sich weder Tracks noch Wegdaten ändern
 function checkData(lines) {
   const ready = trackTiles.filter(t => t.osm);
   const sig = trackRev + '#' + stationsVersion + '#' + ready.map(t => `${t.key}:${t.osmAt}:${t.cntAt}`).join('|');
   if (sig === checkCache.sig) return checkCache.data;
+  checkCache = { sig, data: buildGrid(lines, trackTiles) };
+  return checkCache.data;
+}
+// Wege in einem Korridor von gut 1 km um die Linien einstufen und für die Abstandssuche aufbereiten
+function buildGrid(lines, tileList) {
+  const ready = [...new Set(tileList)].filter(t => t.osm);
   const C = 0.012, cells = new Set();
   for (const ll of lines) for (const s of sampleLine(ll, 400)) {
     const y = Math.floor(s.p[0] / C), x = Math.floor(s.p[1] / C);
@@ -1934,15 +2528,21 @@ function checkData(lines) {
   const res = classifyArea(...mergeTiles(ready, accept));
   const grid = new SegGrid();
   for (const it of [...res.items, ...res.shadows]) for (const ll of it.lines) grid.addLine(ll, it);
-  checkCache = { sig, data: { grid, ready: new Set(ready.map(t => t.key)) } };
-  return checkCache.data;
+  return { grid, ready: new Set(ready.map(t => t.key)) };
 }
 
 function checkLine(ll, data, on, tol) {
   const S = sampleLine(ll, CHECK_STEP);
-  const state = S.map(s => !data.ready.has(tileKeyOf(s.p)) ? null : data.grid.near(s.p, tol, seg => on.has(seg.data.k)) ? 'on' : 'off');
+  const onHit = S.map(s => !data.ready.has(tileKeyOf(s.p)) ? undefined : data.grid.near(s.p, tol, seg => on.has(seg.data.k)));
+  const state = onHit.map(h => h === undefined ? null : h ? 'on' : 'off');
+  // Meter je Wegart (unabhängig davon, was in der Legende eingeschaltet ist); '' = kein eingestufter Weg
   let checked = 0;
-  for (let i = 1; i < S.length; i++) if (state[i] && state[i - 1]) checked += S[i].s - S[i - 1].s;
+  const mix = {};
+  for (let i = 1; i < S.length; i++) if (state[i] && state[i - 1]) {
+    const ds = S[i].s - S[i - 1].s, hit = onHit[i] || data.grid.near(S[i].p, tol), k = hit ? hit.data.k : '';
+    checked += ds;
+    mix[k] = (mix[k] || 0) + ds;
+  }
   const runs = [];
   let cur = null, gap = null;
   const close = () => {
@@ -1968,30 +2568,33 @@ function checkLine(ll, data, on, tol) {
     else close();
   }
   close();
-  return { runs, checked, total: S.length ? S[S.length - 1].s : 0 };
+  return { runs, checked, mix, total: S.length ? S[S.length - 1].s : 0 };
 }
 
 function runCheck() {
-  const list = checkableTracks();
-  for (const t of allTracks()) if (!list.includes(t)) { t.checkLayer.clearLayers(); t.check = null; }
+  const list = analysedTracks();
+  for (const t of allTracks()) if (!list.includes(t)) { t.checkLayer.clearLayers(); t.check = null; t.mix = null; }
   if (list.length) {
     const data = checkData(list.flatMap(linesOf));
     const on = new Set(WAY_CLASSES.filter(classOn));
     const blue = cssVar('--chk');
     for (const t of list) {
       t.checkLayer.clearLayers();
-      const sum = { runs: 0, len: 0, checked: 0, total: 0 };
+      const sum = { runs: 0, len: 0, checked: 0, total: 0, list: [] }, mix = {};
       linesOf(t).forEach((ll, li) => {
         const r = checkLine(ll, data, on, CHECK_TOL[t.kind]);
         sum.checked += r.checked; sum.total += r.total;
+        for (const k in r.mix) mix[k] = (mix[k] || 0) + r.mix[k];
         for (const run of r.runs) {
-          sum.runs++; sum.len += run.len; run.li = li;
+          sum.runs++; sum.len += run.len; run.li = li; sum.list.push(run);
+          if (!show.check) continue;
           t.checkLayer.addLayer(L.polyline(run.pts, { renderer: checkRenderer, color: blue, weight: 15, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }));
           t.checkLayer.addLayer(makeDraggable(L.polyline(run.pts, { renderer: checkRenderer, color: '#ffffff', weight: 8, opacity: 1, lineCap: 'round', lineJoin: 'round' })
             .bindPopup(() => checkPopup(t, run)), t.kind === 'draw' ? beginDrawnDrag : () => beginGpxDrag(t, run)));
         }
       });
       t.check = sum;
+      t.mix = { m: mix, checked: sum.checked, total: sum.total };
     }
   }
   showCheckSummaries();
@@ -2002,9 +2605,15 @@ function checkPopup(t, run) {
     const share = run.on.length > 1 ? ` (${Math.round(n / run.on.reduce((s, x) => s + x[1], 0) * 100)} %)` : '';
     return k ? `„${CLS[k].name}“ – in der Legende ausgeschaltet${share}` : `keinem für das Rennrad eingestuften Weg${share}: z. B. unbefestigt, Pflaster auf einem Feldweg, Fußweg ohne Radfreigabe, Kraftfahrstraße oder ein in OpenStreetMap fehlender Weg`;
   });
-  return `<strong>Track-Check</strong><br>${t.kind === 'draw' ? 'Gezeichneter Track' : esc(t.name)}: ${km(run.len)} nicht auf eingeschalteten Wegen
+  const el = document.createElement('div');
+  el.innerHTML = `<strong>Track-Check</strong><br>${t.kind === 'draw' ? 'Gezeichneter Track' : esc(t.name)}: ${km(run.len)} nicht auf eingeschalteten Wegen
     <div class="pn">Verläuft auf ${what.map(esc).join('; ')}.</div>
-    <div class="pn"><b>Ändern:</b> Markierung mit der Maus anfassen und auf einen eingeschalteten Weg ziehen – die Strecke wird dort neu berechnet.</div>`;
+    <div class="pn"><button class="lnk" type="button">Bessere Variante suchen</button> – der Routenplaner probiert Umwege. Schotter und Pflaster meidet er um fast jeden Preis, sonst zählt der ruhigste Weg.</div>
+    <div class="pn"><b>Selbst ändern:</b> Markierung mit der Maus anfassen und auf einen eingeschalteten Weg ziehen – die Strecke wird dort neu berechnet.</div>`;
+  const b = el.querySelector('button');
+  b.disabled = variantBusy;
+  b.onclick = () => { map.closePopup(); improveTrack(t, [run]); };
+  return el;
 }
 
 // Kurzfassung unter dem Track im Panel
@@ -2024,13 +2633,47 @@ function checkSummary(t) {
     else text = `Track-Check: bisher keine Abweichung${part}`;
   }
   el.innerHTML = `<i></i><span>${esc(text)}</span>`;
+  if (c && c.runs) {
+    const b = document.createElement('button');
+    b.className = 'lnk'; b.type = 'button'; b.disabled = variantBusy;
+    b.textContent = variantBusy ? 'Suche läuft …' : 'Bessere Varianten suchen';
+    b.title = 'Der Routenplaner probiert an den markierten Stellen Umwege: Schotter und Pflaster werden um fast jeden Preis gemieden, sonst zählt der ruhigste Weg (rückgängig machbar)';
+    b.onclick = () => improveTrack(t, t.check.list.slice().sort((a, x) => x.len - a.len).slice(0, VARIANT_MAX_RUNS));
+    el.querySelector('span').append(' · ', b);
+  }
   return el;
 }
 function showCheckSummaries() {
   const box = $('drawCheck'), s = checkSummary(drawn);
   box.hidden = !s;
-  if (s) { box.className = s.className; box.innerHTML = s.innerHTML; }
+  if (s) { box.className = s.className; box.replaceChildren(...s.childNodes); }
+  const mixBox = $('drawTraffic'), m = trafficSummary(drawn);
+  mixBox.hidden = !m;
+  if (m) mixBox.replaceChildren(...m.childNodes);
   renderGpxList();
+}
+
+/* --- Verkehrsauswertung: wie viele Kilometer auf welcher Art von Weg --- */
+const MIX_ORDER = ['1', '1b', '2', '3', '4', '5', '6', ''];
+const MIX_NAME = { '1': 'Autofrei', '1b': 'Autofrei, langsam', '2': 'Ruhig', '3': 'Mäßig', '4': 'Spürbar', '5': 'Viel Verkehr', '6': 'Belag ungeeignet', '': 'Kein Rennradweg' };
+const MIX_HINT = { '': 'Kein für das Rennrad eingestufter Weg: z. B. unbefestigt, Pflaster auf einem Feldweg, Fußweg ohne Radfreigabe oder in OpenStreetMap nicht erfasst' };
+const mixColor = k => !k ? '#9aa39e' : CLS[k].col2 ? `repeating-linear-gradient(90deg, ${CLS[k].col} 0 4px, ${CLS[k].col2} 4px 8px)` : CLS[k].col;
+function trafficSummary(t) {
+  const mx = t.mix;
+  if (!mx || !trackShown(t) || !hasTrack(t)) return null;
+  const el = document.createElement('div');
+  el.className = 'mix';
+  const sum = MIX_ORDER.reduce((s, k) => s + (mx.m[k] || 0), 0);
+  if (sum < 20) { el.innerHTML = '<div class="mixleg">Verkehr auf der Strecke: Wege werden geladen …</div>'; return el; }
+  const parts = MIX_ORDER.filter(k => (mx.m[k] || 0) >= 1);
+  const pct = m => { const p = m / sum * 100; return p < 1 ? '<1 %' : Math.round(p) + ' %'; };
+  const bar = parts.map(k => `<i style="flex:${mx.m[k].toFixed(0)};background:${mixColor(k)}" title="${esc(MIX_NAME[k])}: ${km(mx.m[k])} (${pct(mx.m[k])})"></i>`).join('');
+  const leg = parts.filter(k => mx.m[k] >= 50).map(k => `<span title="${esc(MIX_HINT[k] || (CLS[k] ? CLS[k].name + ': ' + CLS[k].hint : ''))}"><i style="background:${mixColor(k)}"></i>${esc(MIX_NAME[k])} <b>${km(mx.m[k])}</b> ${pct(mx.m[k])}</span>`).join('');
+  const share = mx.total ? mx.checked / mx.total : 0;
+  const loading = trackTiles.some(x => x.osmState !== 'done');
+  const part = share < 0.99 ? `<span>${Math.floor(share * 100)} % der Strecke ausgewertet${loading ? ', Wege werden geladen …' : ''}</span>` : '';
+  el.innerHTML = `<div class="mixbar" role="img" aria-label="Verkehr auf der Strecke: ${esc(parts.map(k => MIX_NAME[k] + ' ' + pct(mx.m[k])).join(', '))}">${bar}</div><div class="mixleg">${leg}${part}</div>`;
+  return el;
 }
 
 /* ======================= 13  Panel ======================= */
@@ -2074,7 +2717,8 @@ function initPanel() {
     const label = c ? 'Panel ausklappen' : 'Panel einklappen';
     col.title = label; col.setAttribute('aria-label', label); col.setAttribute('aria-expanded', String(!c));
   };
-  col.addEventListener('click', () => { const c = !panel.classList.contains('collapsed'); setCollapsed(c); prefs.set({ panelCollapsed: c }); });
+  col.addEventListener('click', () => { const c = !panel.classList.contains('collapsed'); setCollapsed(c); prefs.set({ panelCollapsed: c }); drawAllProfiles(); });
+  window.addEventListener('resize', drawAllProfiles);
   setCollapsed(!!prefs.get('panelCollapsed'));
   // Jeder Bereich einzeln einklappbar; der Zustand wird gemerkt
   for (const sec of ['secLegend', 'secDraw', 'secGpx', 'secData']) {
@@ -2087,12 +2731,13 @@ function initPanel() {
       const set = new Set(prefs.get('closed') || []);
       closed ? set.add(sec) : set.delete(sec);
       prefs.set({ closed: [...set] });
+      drawAllProfiles();   // ein Höhenprofil in einem eingeklappten Bereich hatte keine Breite
     });
   }
   confirmClick($('cacheClear'), 'gespeicherte Wegdaten wirklich löschen', async () => {
     await cache.clear();
     tiles.clear();
-    computeTrackTiles(checkableTracks().flatMap(linesOf));
+    computeTrackTiles(analysedTracks().flatMap(linesOf));
     onViewChange();   // aktueller Ausschnitt wird frisch geladen
     updateCacheInfo();
   }, 4000);
@@ -2304,6 +2949,8 @@ function start() {
   initPanel();
   initTracks();      // Augen-Schalter unten links
   initLoader();      // Ladeanzeige darüber
+  initSearch();      // Ortssuche oben links
+  loadDraft();       // zuletzt gezeichneter Track
   let viewTimer = null;
   map.on('moveend', () => { clearTimeout(viewTimer); viewTimer = setTimeout(onViewChange, 300); });
   setInterval(pump, 1000);                         // treibt Wiederholungen und die Anzeige an, solange etwas fehlt
