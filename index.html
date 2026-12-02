@@ -259,11 +259,13 @@ body.edit-dragging, body.edit-dragging * { cursor: grabbing !important; }
         <button class="ib sm" id="cacheClear" type="button" data-icon="trash" title="Gespeicherte Wegdaten löschen" aria-label="Gespeicherte Wegdaten löschen"></button></div>
       <p class="note">Klassifizierte Straßen werden nach amtlichen Verkehrszählungen eingefärbt (Kfz pro Tag im Jahresmittel): Bayern 2021 als gezählte Abschnitte, Baden-Württemberg 2024 und Südtirol 2023 über die Zählstelle am selben Straßenzug – bevorzugt ohne Einmündung einer anderen klassifizierten Straße dazwischen, sonst die nächste bis 12 km. Ohne Zählung gilt die Straßenklasse aus OpenStreetMap; Fahrstreifen, Mittellinie, Tempo und Breite verfeinern diese Schätzung. Kraftfahrstraßen sind ausgeschlossen. Belag und Kfz-Verbote stammen aus OpenStreetMap. Befahrungsrechte vor Ort prüfen.</p>
       <p class="note">Track-Check: Weiß mit blauem Rand markiert, wo ein angezeigter Track nicht über einen in der Legende eingeschalteten Weg führt. Dafür werden die Wege entlang des ganzen Tracks geladen, auch außerhalb des Kartenausschnitts.</p>
+      <p class="note" id="appVersion"></p>
     </div>
   </section>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="version.js"></script>
 <script>
 /* ======================= Eingebettete Daten ======================= */
 // Grenze Südtirols (OpenStreetMap, Relation 47046), vereinfacht auf ca. 60 m; Delta-kodiert in 1/10000 Grad
@@ -3128,9 +3130,16 @@ function runSelfTest() {
 }
 
 /* ======================= 15  Start ======================= */
+// Versionsnummer aus version.js: im Bereich „Daten“ und als Hinweis am Titel
+function showVersion() {
+  const v = window.RH_VERSION, text = v ? `Rennrad Hoamat · Version ${v}` : 'Rennrad Hoamat';
+  $('appVersion').textContent = text;
+  document.querySelector('.panel h1').title = text;
+}
 function start() {
   const wantSelfTest = /selbsttest/.test(location.hash);
   document.querySelectorAll('[data-icon]').forEach(b => { b.innerHTML = svgIcon(b.dataset.icon); });
+  showVersion();
   for (const c of CLASSES) { c.col = colorOf(c.color); if (c.color2) c.col2 = colorOf(c.color2); }
   decodeBW();
   cache.open();
