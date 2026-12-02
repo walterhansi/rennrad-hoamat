@@ -330,6 +330,7 @@ const DTV_QUIET = 1000, DTV_MODERATE = 2500, DTV_BUSY = 5000;
 const SV_ABS = 300, SV_SHARE = 0.10, KRAD_ABS = 150;
 const STATION_RANGE = 12000;      // Zählwert gilt höchstens 12 km weit
 const STATION_SNAP = 150;         // Zählstelle gehört zu einem Weg, wenn sie höchstens 150 m daneben liegt
+const SHADOW_TOL = 60, SHADOW_GAP_MIN = 100; // Bayern: Zähllinie ersetzt den Weg nur, wo sie höchstens 60 m daneben verläuft; Stücke ab 100 m ohne sie bleiben sichtbar
 
 // Radweg neben der Straße: mindestens 60 % des Weges höchstens 25 m neben einer parallelen Straße
 const SIDEPATH_DIST = 25, SIDEPATH_SHARE = 0.6, SIDEPATH_MIN_LEN = 60;
@@ -392,6 +393,20 @@ function sampleLine(ll, step) {
     for (let j = i === 1 ? 0 : 1; j <= n; j++) {
       const f = j / n;
       out.push({ p: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], s: s + d * f, b: br });
+    }
+    s += d;
+  }
+  return out;
+}
+// Teilstück einer Linie zwischen den Strecken s0 und s1 (Meter ab Anfang)
+function sliceLine(ll, s0, s1) {
+  const out = [];
+  let s = 0;
+  for (let i = 1; i < ll.length; i++) {
+    const a = ll[i - 1], b = ll[i], d = dist(a, b), at = f => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    if (s + d >= s0 && s <= s1) {
+      if (!out.length) out.push(d ? at(Math.max(0, (s0 - s) / d)) : a);
+      if (s + d <= s1) out.push(b); else { out.push(at((s1 - s) / d)); break; }
     }
     s += d;
   }
@@ -784,7 +799,7 @@ function isSidepath(ll, roads) {
 
 function classifyArea(elements, features) {
   // Bayern: gezählte Abschnitte als eigene Linien; gemerkt wird je Straßennummer, wo es sie gibt (Ausdehnung + 1 km)
-  const countItems = [], counted = new Map();
+  const countItems = [], counted = new Map(), countGrid = new SegGrid();
   for (const f of features) {
     const p = f.properties || {};
     if (/^A\s*\d/.test(p['Straße'] || '') || /^(A|BAB)$/.test(p['Straßenklasse'] || '')) continue; // Autobahnen
@@ -797,7 +812,27 @@ function classifyArea(elements, features) {
     const item = { kind: 'count', k: String(k), lines, p };
     counted.get(key).push({ box: boxOf(lines.flat(), 0.012), item });
     countItems.push(item);
+    for (const l of lines) countGrid.addLine(l, key);
   }
+  // Wo verläuft eine Zähllinie derselben Straßennummer wirklich auf diesem Weg? Ergebnis: Strecken [von, bis] mit und ohne
+  const countCover = (refs, ll) => {
+    const S = sampleLine(ll, 20), want = new Set(refs), total = S.length ? S[S.length - 1].s : 0;
+    const on = S.map(s => !!countGrid.near(s.p, SHADOW_TOL, seg => want.has(seg.data)));
+    const gaps = [];
+    for (let i = 0; i < S.length;) {
+      if (on[i]) { i++; continue; }
+      let j = i;
+      while (j + 1 < S.length && !on[j + 1]) j++;
+      const s0 = i ? (S[i - 1].s + S[i].s) / 2 : 0, s1 = j < S.length - 1 ? (S[j].s + S[j + 1].s) / 2 : total;
+      if (s1 - s0 >= SHADOW_GAP_MIN) gaps.push([s0, s1]);
+      i = j + 1;
+    }
+    const covered = [];
+    let from = 0;
+    for (const [a, b] of gaps) { if (a - from > 1) covered.push([from, a]); from = b; }
+    if (total - from > 1) covered.push([from, total]);
+    return { gaps, covered };
+  };
   // Gezählter Abschnitt derselben Straße in der Nähe (der nächstgelegene)
   const bavarianLine = (refs, mid) => {
     let best = null, bd = Infinity;
@@ -844,7 +879,21 @@ function classifyArea(elements, features) {
       const line = bavarianLine(it.refs, it.ll[it.ll.length >> 1]);
       // Bayern: die Zähllinie ersetzt den Weg in der Anzeige. Für den Track-Check bleibt der Weg mit der Klasse
       // der Zähllinie erhalten, weil Tracks der OpenStreetMap-Geometrie folgen, nicht der Zähllinie.
-      if (line) { shadows.push({ kind: 'shadow', k: line.k, lines: [it.ll], routes: it.el.routes }); continue; }
+      // Aber nur, wenn die Zähllinie wirklich auf diesem Weg verläuft – sonst entstünde eine Lücke ohne Ersatz
+      // (z. B. wenn die Straßennummer amtlich auf eine neue Trasse gewandert ist und OpenStreetMap das alte Stück noch so führt).
+      if (line) {
+        const cov = countCover(it.refs, it.ll);
+        if (!cov.gaps.length) { shadows.push({ kind: 'shadow', k: line.k, lines: [it.ll], routes: it.el.routes }); continue; }
+        // nur teilweise gezählt: gezählte Stücke ausblenden, die übrigen als eigene Linien zeigen
+        for (const [a, b] of cov.covered) shadows.push({ kind: 'shadow', k: line.k, lines: [sliceLine(it.ll, a, b)], routes: it.el.routes });
+        const note = `Laut OpenStreetMap ${it.el.tags.ref}, für dieses Stück gibt es aber keine amtliche Zählung: Die gezählten Abschnitte dieser Straße verlaufen anderswo – etwa weil die Straßennummer auf eine neue Trasse gewandert ist oder die Ortsdurchfahrt nicht gezählt wird.`;
+        for (const [a, b] of cov.gaps) {
+          const sub = sliceLine(it.ll, a, b);
+          const part = { ...it, ll: sub, lines: [sub], notes: [...it.notes, note] };
+          withRef.push(part); kept.push(part);
+        }
+        continue;
+      }
       withRef.push(it);
     }
     kept.push(it);
@@ -3019,6 +3068,19 @@ function selfTest() {
     way(43, { highway: 'residential' }, [[48.0515, 11.002], [48.0515, 11.0]]),
     way(44, { highway: 'service', access: 'private' }, [[48.05, 11.0], [48.0515, 11.0]])], []);
   eq('Hofzufahrt mit kurzem Umweg: kein Zeichen', area5.barriers.length, 0);
+  // Zähllinie ersetzt nur den Weg, auf dem sie verläuft: die alte Trasse 300 m daneben bleibt sichtbar
+  const cnt = (str, dtv, pts) => ({ properties: { 'Straße': str, DTV_Kfz: dtv }, geometry: { type: 'LineString', coordinates: pts.map(([lat, lon]) => [lon, lat]) } });
+  const area8 = classifyArea([way(81, { highway: 'tertiary', ref: 'TS 30', surface: 'asphalt' }, [[48.2, 11.0], [48.2, 11.01]]),
+    way(82, { highway: 'tertiary', ref: 'TS 30', surface: 'asphalt' }, [[48.2027, 11.0], [48.2027, 11.01]])],
+    [cnt('TS 30', 800, [[48.20001, 10.999], [48.20001, 11.011]])]);
+  eq('Zähllinie auf dem Weg: Weg ausgeblendet', area8.items.some(i => i.el && i.el.id === 81), false);
+  eq('Gleiche Nummer 300 m daneben: Weg bleibt sichtbar', (area8.items.find(i => i.el && i.el.id === 82) || {}).k, '3');
+  // Weg, der erst auf der Zähllinie liegt und dann abbiegt: nur das abbiegende Stück bleibt sichtbar
+  const area9 = classifyArea([way(91, { highway: 'tertiary', ref: 'TS 31', surface: 'asphalt' }, [[48.21, 11.0], [48.21, 11.01], [48.214, 11.01]])],
+    [cnt('TS 31', 600, [[48.21, 10.999], [48.21, 11.0101]])]);
+  const p91 = area9.items.filter(i => i.el && i.el.id === 91);
+  eq('Teilweise gezählt: ein sichtbares Reststück', p91.length, 1);
+  eq('Reststück liegt auf dem abbiegenden Teil', p91.length && Math.round(lengthOf(p91[0].ll) / 10) * 10 >= 380 && p91[0].ll[0][1] > 11.0095, true);
   // Schotter-Lücke: Feldweg (grade2) zwischen zwei Gemeindestraßen ohne guten Umweg in der Nähe
   const area6 = classifyArea([way(51, { highway: 'unclassified' }, [[48.06, 11.0], [48.06, 11.01]]),
     way(52, { highway: 'track', tracktype: 'grade2' }, [[48.06, 11.01], [48.06, 11.016]]),
