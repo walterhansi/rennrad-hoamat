@@ -1595,6 +1595,17 @@ function addWaypoint(latlng) {
   redrawTrack();
 }
 
+// Karte so verschieben, dass der Punkt mitten im freien Teil der Karte liegt (nicht hinter dem Bedienfeld)
+function centerInFreeArea(latlng) {
+  const m = mapEl.getBoundingClientRect(), p = $('panel').getBoundingClientRect();
+  const W = m.width, H = m.height;
+  const l = Math.max(0, p.left - m.left), r = Math.min(W, p.right - m.left), t = Math.max(0, p.top - m.top), b = Math.min(H, p.bottom - m.top);
+  // freie Streifen links, rechts, über und unter dem Bedienfeld – der größte gewinnt
+  const free = p.width && p.height ? [[0, 0, l, H], [r, 0, W, H], [0, 0, W, t], [0, b, W, H]] : [[0, 0, W, H]];
+  const [x0, y0, x1, y1] = free.reduce((best, f) => (f[2] - f[0]) * (f[3] - f[1]) > (best[2] - best[0]) * (best[3] - best[1]) ? f : best);
+  map.panBy(map.latLngToContainerPoint(latlng).subtract([(x0 + x1) / 2, (y0 + y1) / 2]));
+}
+
 function removeWaypoint(i) {
   if (i < 0) return;
   drawn.group.removeLayer(drawn.wps[i]);
@@ -1833,6 +1844,7 @@ function initTracks() {
     if (!drawn.on || Date.now() - dragEndedAt < 400) return;   // Ende eines Ziehens ist kein neuer Punkt
     if (!show.draw || tracksHidden || peeking) { show.draw = true; tracksHidden = false; peeking = false; } // wer weiterzeichnet, will den Track sehen
     addWaypoint(e.latlng);
+    centerInFreeArea(e.latlng);                                 // Karte auf den neuen Punkt zentrieren
   });
   map.on('popupopen', () => { if (drawn.on) map.closePopup(); }); // beim Zeichnen keine Popups
   $('drawUndo').addEventListener('click', () => removeWaypoint(drawn.wps.length - 1));
