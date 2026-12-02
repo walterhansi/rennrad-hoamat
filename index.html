@@ -93,6 +93,8 @@ a.ib { text-decoration: none; box-sizing: border-box; }
 .tracklist li.off > span { opacity: .5; text-decoration: line-through; }
 .swatchline { display: inline-block; width: 26px; height: 5px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
 .barrier i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--c5); box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(0,0,0,.35); position: relative; }
+.gapmark i { display: block; width: 14px; height: 14px; border-radius: 50%; background: #9c6b30; box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(0,0,0,.35); position: relative; }
+.gapmark i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: radial-gradient(circle, #fff 0 1.2px, transparent 1.6px) 0 0/4px 4px; }
 .barrier i::after { content: ""; position: absolute; left: 3px; right: 3px; top: 6px; height: 2px; background: #fff; border-radius: 1px; }
 .wp { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid var(--draw-casing); box-shadow: 0 0 0 2px var(--draw); box-sizing: border-box; }
 .wp.first { border-color: var(--c1); }
@@ -318,7 +320,7 @@ const BZ_WFS = 'https://geoservices1.civis.bz.it/geoserver/p_bz-TransportNetwork
 const BROUTER = 'https://brouter.de/brouter';
 const PHOTON = 'https://photon.komoot.io/api/';   // Ortssuche (OpenStreetMap-Daten)
 
-const CACHE_VERSION = 5;          // 5: gesperrte Verbindungsstücke; 4: asphaltierte Zufahrtswege; 3: Radrouten; 2: Merkmale für die Verfeinerung. Ältere Kacheln werden sofort gezeigt und still aufgefrischt
+const CACHE_VERSION = 6;          // 6: Schotter-Lücken; 5: gesperrte Verbindungsstücke; 4: asphaltierte Zufahrtswege; 3: Radrouten; 2: Merkmale für die Verfeinerung. Ältere Kacheln werden sofort gezeigt und still aufgefrischt
 const OSM_MAX_AGE = 14 * 864e5;   // Wegdaten nach 14 Tagen im Hintergrund auffrischen
 const CNT_MAX_AGE = 180 * 864e5;  // Zählwerte ändern sich selten
 const BZ_MAX_AGE = 90 * 864e5;
@@ -515,6 +517,7 @@ const CLASSES = [
   { id: '6',  order: 1, name: 'Belag ungeeignet', hint: 'Pflaster, Kopfstein, Schotter oder schlechte Ebenheit auf Straßen und Radwegen', color: 'var(--c6a)', color2: 'var(--c6b)', weight: 4, dash: '6 6' },
   { id: '7',  order: 9, name: 'Hinweis: viele Lkw oder Motorräder', hint: `ab ${SV_ABS} Lkw/Busse oder ${Math.round(SV_SHARE * 100)} % Schwerverkehr, oder ab ${KRAD_ABS} Motorrädern pro Tag (nur Bayern), auf gezählten Straßen unter ${de(DTV_BUSY)} Kfz/Tag`, color: 'var(--hint)', weight: 2, dash: '2 5', marker: true },
   { id: 'x',  order: 10, name: 'Gesperrte Verbindung', hint: 'Kurzes Stück zwischen zwei guten Wegen, auf dem Radfahren laut OpenStreetMap verboten ist (Zaun, Betriebsgelände …) – ab Zoom 14', color: 'var(--c5)', weight: 2, marker: true, barrier: true },
+  { id: 'g',  order: 10, name: 'Schotter-Lücke', hint: 'Kurzes Stück ohne Asphalt zwischen zwei guten Wegen (Feldweg mit Schotter, Kies, Erde …): erklärt, warum dort keine Verbindung eingezeichnet ist – ab Zoom 14', color: '#9c6b30', weight: 3, marker: true, gap: true },
 ];
 const CLS = Object.fromEntries(CLASSES.map(c => [c.id, c]));
 const WAY_CLASSES = CLASSES.filter(c => !c.marker).map(c => c.id);
@@ -571,6 +574,26 @@ const BLOCKABLE = /^(service|track|cycleway|unclassified|residential|living_stre
 const isBlocked = t => BLOCKABLE.test(t.highway || '') && !BIKE_OK.test(t.bicycle || '')
   && (t.bicycle === 'no' || /^(no|private)$/.test(t.access || ''));
 const BLOCK_MAX_LEN = 200;
+
+// Befahrbar, aber nicht rennradgeeignet: Feldweg oder freigegebener Weg ohne Asphalt (Kandidat für „Schotter-Lücke“)
+const isRough = t => {
+  const h = t.highway || '';
+  if (classifyWay(t) || isBlocked(t)) return false;
+  if (/^(no|use_sidepath|dismount)$/.test(t.bicycle || '') || /^(private|no)$/.test(t.access || '')) return false;
+  if (h === 'track') return true;
+  return /^(path|bridleway|footway)$/.test(h) && BIKE_OK.test(t.bicycle || '');
+};
+const ROUGH_MAX_LEN = 800;                          // Schotter-Lücke: höchstens so lang
+const ROUGH_DETOUR_MIN = 1000, ROUGH_DETOUR_FACTOR = 3;   // markiert, wenn der Umweg über gute Wege mindestens so lang ist
+const SURFACE_DE = { gravel: 'Schotter', fine_gravel: 'Splitt', compacted: 'verdichteter Kies', pebblestone: 'Kies', unpaved: 'unbefestigt',
+  dirt: 'Erde', ground: 'Erde', earth: 'Erde', mud: 'Matsch', grass: 'Wiese', sand: 'Sand', grass_paver: 'Rasengitter', wood: 'Holz',
+  sett: 'Pflaster', cobblestone: 'Kopfsteinpflaster', unhewn_cobblestone: 'Kopfsteinpflaster', paving_stones: 'Pflastersteine', 'concrete:lanes': 'Betonspurplatten', rock: 'Fels' };
+const TRACKTYPE_DE = { grade2: 'überwiegend befestigt, meist Schotter', grade3: 'teils fest, teils weich', grade4: 'überwiegend weich (Erde, Gras)', grade5: 'unbefestigt (Wiese, Erde)' };
+function roughWhy(t) {
+  const kind = { track: 'Feldweg', path: 'Weg', bridleway: 'Reitweg', footway: 'Fußweg' }[t.highway] || 'Weg';
+  const what = t.surface ? (SURFACE_DE[t.surface] || t.surface) : t.tracktype ? TRACKTYPE_DE[t.tracktype] || t.tracktype : 'Belag nicht angegeben, nicht als asphaltiert eingetragen';
+  return `${kind}, ${what}`;
+}
 const DETOUR_MIN = 500, DETOUR_FACTOR = 5;   // markiert wird nur, wenn der Umweg über gute Wege mindestens so lang ist
 
 // Tempo in km/h, auch für Angaben wie „DE:rural“
@@ -787,7 +810,7 @@ function classifyArea(elements, features) {
   };
 
   // OpenStreetMap: Klasse je Weg; nebenbei Straßen für „Radweg neben der Straße“ und Einmündungen sammeln
-  const osmItems = [], roads = new SegGrid(), nodeRefs = new Map(), blockedWays = [];
+  const osmItems = [], roads = new SegGrid(), nodeRefs = new Map(), blockedWays = [], roughWays = [];
   for (const el of elements) {
     if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) continue;
     const t = el.tags || {};
@@ -802,6 +825,7 @@ function classifyArea(elements, features) {
     const c = classifyWay(t);
     if (c) osmItems.push({ kind: 'osm', el, ll, lines: [ll], refs, ...c });
     else if (isBlocked(t)) blockedWays.push({ el, ll });
+    else if (isRough(t)) roughWays.push({ el, ll });
   }
 
   // Radweg direkt neben einer Straße: autofrei, aber langsam
@@ -843,16 +867,16 @@ function classifyArea(elements, features) {
   // Volltreffer: gute Wege, die zu einer offiziellen Radroute gehören (in Bayern auch unter gezählten Abschnitten)
   const routeHits = [...kept, ...shadows].filter(it => it.el ? it.el.routes : it.routes).filter(it => ROUTE_CLASSES.has(it.k));
 
-  return { items: [...countItems, ...kept], shadows, hints, routeHits, barriers: findBarriers(blockedWays, [...kept, ...shadows]), counted: countItems.length + viaStation };
+  const net = goodNet([...kept, ...shadows]);
+  return { items: [...countItems, ...kept], shadows, hints, routeHits, barriers: findBarriers(blockedWays, net), gaps: findRoughGaps(roughWays, net), counted: countItems.length + viaStation };
 }
 
 // Gesperrte Verbindungen: kurze gesperrte Stücke (auch mehrere aneinander), deren beide Enden an gute Wege stoßen
 // und die einen echten Umweg erzwingen (nicht etwa eine private Hofzufahrt, um die man bequem außen herum fährt)
-function findBarriers(blockedWays, goodItems) {
-  if (!blockedWays.length) return [];
+// Netz der guten Wege (autofrei bis mäßiger Verkehr): Knoten und kürzester Umweg, erst bei Bedarf aufgebaut
+function goodNet(goodItems) {
   const good = new Set();
   for (const it of goodItems) if (ROUTE_CLASSES.has(it.k)) for (const ll of it.lines) for (const p of ll) good.add(nodeKey(p));
-  // Wegenetz der guten Wege, erst bei Bedarf aufgebaut
   let graph = null;
   const buildGraph = () => {
     graph = new Map();
@@ -879,6 +903,12 @@ function findBarriers(blockedWays, goodItems) {
     }
     return Infinity;
   };
+  return { good, detour };
+}
+
+function findBarriers(blockedWays, net) {
+  if (!blockedWays.length) return [];
+  const { good, detour } = net;
   // aneinanderhängende gesperrte Wege zusammenfassen
   const parent = blockedWays.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
   const byEnd = new Map();
@@ -910,6 +940,52 @@ function findBarriers(blockedWays, goodItems) {
   return out;
 }
 
+// Schotter-Lücken: kurze Stücke ohne Asphalt (auch mehrere aneinander), deren beide Enden an gute Wege stoßen
+// und die einen echten Umweg ersparen würden. Sie erklären, warum auf der Karte zwischen zwei guten Wegen nichts ist.
+function findRoughGaps(roughWays, net) {
+  if (!roughWays.length) return [];
+  const { good, detour } = net;
+  // an guten Knoten und an Kreuzungen mit anderen solchen Wegen teilen
+  const use = new Map();
+  for (const w of roughWays) for (const p of w.ll) { const k = nodeKey(p); use.set(k, (use.get(k) || 0) + 1); }
+  const pieces = [];
+  for (const w of roughWays) {
+    let start = 0;
+    for (let i = 1; i < w.ll.length; i++) {
+      const k = nodeKey(w.ll[i]);
+      if (i === w.ll.length - 1 || good.has(k) || use.get(k) > 1) {
+        const ll = w.ll.slice(start, i + 1);
+        pieces.push({ el: w.el, ll, a: nodeKey(ll[0]), b: k, len: lengthOf(ll) });
+        start = i;
+      }
+    }
+  }
+  // Stücke zu Ketten verbinden, wo genau zwei Enden zusammenstoßen und kein guter Weg ist
+  const ends = new Map();
+  pieces.forEach((pc, i) => { for (const k of [pc.a, pc.b]) { if (!ends.has(k)) ends.set(k, []); ends.get(k).push(i); } });
+  const parent = pieces.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  for (const [k, list] of ends) if (list.length === 2 && !good.has(k)) parent[find(list[0])] = find(list[1]);
+  const chains = new Map();
+  pieces.forEach((pc, i) => { const r = find(i); if (!chains.has(r)) chains.set(r, []); chains.get(r).push(pc); });
+  const out = [], seen = new Set();
+  for (const ps of chains.values()) {
+    const len = ps.reduce((s, pc) => s + pc.len, 0);
+    if (len > ROUGH_MAX_LEN || len < 20) continue;
+    const count = new Map();
+    for (const pc of ps) for (const k of [pc.a, pc.b]) count.set(k, (count.get(k) || 0) + 1);
+    const tips = [...count].filter(([, n]) => n === 1).map(([k]) => k);
+    if (tips.length !== 2 || !good.has(tips[0]) || !good.has(tips[1])) continue;
+    const key = tips.slice().sort().join('|');
+    if (seen.has(key)) continue;                     // dasselbe Stück doppelt (z. B. aus zwei Kacheln)
+    const limit = Math.max(ROUGH_DETOUR_MIN, ROUGH_DETOUR_FACTOR * len);
+    if (detour(tips[0], tips[1], limit) < limit) continue;   // gute Verbindung ganz in der Nähe: kein Hinweis nötig
+    seen.add(key);
+    const main = ps.reduce((a, b) => b.len > a.len ? b : a), S = sampleLine(main.ll, 5);
+    out.push({ ws: ps, len, at: S[S.length >> 1].p });
+  }
+  return out;
+}
+
 /* ======================= 7  Datenquellen ======================= */
 const PAVED = '"^(asphalt|concrete|paved|chipseal|concrete:plates)$"';
 function bboxParam(b) { return [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(n => n.toFixed(5)).join(','); }
@@ -920,6 +996,8 @@ function overpassQuery(b) {
   way[highway=cycleway];
   way[highway=track][surface~${PAVED}];
   way[highway=track][tracktype=grade1];
+  way[highway=track][surface!~${PAVED}];
+  way[highway~"^(path|footway|bridleway)$"][bicycle~"^(yes|designated|permissive)$"][surface!~${PAVED}];
   way[highway~"^(path|footway|bridleway)$"][bicycle~"^(yes|designated|permissive)$"][surface~${PAVED}];
   way[highway=service][~"^(motor_vehicle|vehicle|motorcar)$"~"^(no|agricultural|forestry)"];
   way[highway=service][surface~${PAVED}][service!~"^(driveway|parking_aisle|drive-through|emergency_access)$"];
@@ -1067,13 +1145,34 @@ const cache = (() => {
 // Behalten werden eingestufte Wege und alle Hauptstraßen (für Einmündungen und „Radweg neben der Straße“)
 const keepWay = t => !!classifyWay(t) || MOTOR_ROADS.test(t.highway || '') || isBlocked(t);
 function packOsm(data) {
-  const w = data.elements.filter(el => el.type === 'way' && el.geometry && keepWay(el.tags || {})).map(el => {
+  const ways = data.elements.filter(el => el.type === 'way' && el.geometry && el.geometry.length > 1);
+  const pack = (el, geom, id = el.id) => {
     const tags = {};
     for (const k of KEEP_TAGS) if (el.tags[k] != null) tags[k] = el.tags[k];
     const g = [];
-    for (const p of el.geometry) g.push(r5(p.lat), r5(p.lon));
-    return [el.id, tags, g];
-  });
+    for (const p of geom) g.push(r5(p.lat), r5(p.lon));
+    return [id, tags, g];
+  };
+  const w = ways.filter(el => keepWay(el.tags || {})).map(el => pack(el, el.geometry));
+  // Feldwege ohne Asphalt: nur Stücke bis ROUGH_MAX_LEN, die an einem Ende einen eingestuften Weg berühren
+  // (mögliche Schotter-Lücke). Lange Feldwege mitten in der Flur bleiben draußen und füllen den Speicher nicht.
+  const anchor = new Set(), key = p => nodeKey([p.lat, p.lon]);
+  for (const el of ways) { const c = classifyWay(el.tags || {}); if (c && c.k !== '6') for (const p of el.geometry) anchor.add(key(p)); }
+  const rough = ways.filter(el => isRough(el.tags || {}));
+  const use = new Map();
+  for (const el of rough) for (const p of el.geometry) use.set(key(p), (use.get(key(p)) || 0) + 1);
+  for (const el of rough) {
+    const geom = el.geometry;
+    let start = 0, len = 0;
+    for (let i = 1; i < geom.length; i++) {
+      len += dist([geom[i - 1].lat, geom[i - 1].lon], [geom[i].lat, geom[i].lon]);
+      const k = key(geom[i]);
+      if (i === geom.length - 1 || anchor.has(k) || use.get(k) > 1) {
+        if (len <= ROUGH_MAX_LEN && (anchor.has(key(geom[start])) || anchor.has(k))) w.push(pack(el, geom.slice(start, i + 1), el.id + '/' + start));   // eigene Kennung je Stück
+        start = i; len = 0;
+      }
+    }
+  }
   // Offizielle Radrouten: Name, Netz und die Wege dieser Kachel, die dazugehören
   const ids = new Set(w.map(x => x[0]));
   const r = data.elements.filter(el => el.type === 'relation' && el.tags && el.tags.route === 'bicycle').map(el => {
@@ -1362,6 +1461,20 @@ function addBarrier(b) {
     <div class="pn">Hier kommst du mit dem Rad laut OpenStreetMap nicht durch – auch wenn die Wege davor und danach gut sind. Ist das falsch, kann man es in OpenStreetMap korrigieren.</div>
     ${b.ws.map(w => osmLink(w.el)).join('<br>')}`));
 }
+const GAP_ICON = () => L.divIcon({ className: 'gapmark', html: '<i></i>', iconSize: [14, 14], iconAnchor: [7, 7] });
+function addGap(gp) {
+  const g = groups['g'], col = CLS['g'].col;
+  for (const w of gp.ws) {
+    g.addLayer(L.polyline(w.ll, { color: '#fff', weight: 6, opacity: 0.9, interactive: false }));
+    g.addLayer(L.polyline(w.ll, { color: col, weight: 3, dashArray: '1 6', lineCap: 'round', opacity: 1, interactive: false }));
+  }
+  const kinds = [...new Set(gp.ws.map(w => roughWhy(w.el.tags)))];
+  const ids = [...new Set(gp.ws.map(w => String(w.el.id).split('/')[0]))];
+  g.addLayer(L.marker(gp.at, { icon: GAP_ICON(), keyboard: false }).bindPopup(`<strong>Schotter-Lücke</strong><br>Rund ${fmt(gp.len)} m ohne Asphalt zwischen zwei guten Wegen.
+    <div class="pn">Laut OpenStreetMap: ${esc(kinds.join('; '))}.</div>
+    <div class="pn">Für das Rennrad ungeeignet – deshalb führt hier keine Verbindung durch. Ist der Weg inzwischen asphaltiert, kann man ihn in OpenStreetMap korrigieren (Belag „asphalt“).</div>
+    ${ids.map(id => osmLink({ id })).join('<br>')}`));
+}
 function addHint(it, popup) {
   const c = CLS['7'];
   const line = L.polyline(it.lines, { color: c.col, weight: c.weight + 1, dashArray: c.dash, opacity: 1 });
@@ -1446,6 +1559,7 @@ function renderView() {
   for (const it of res.items) { addLine(it, () => popupFor(it)); n[it.k]++; }
   for (const it of res.hints) { addHint(it, () => popupFor(it)); n['7']++; }
   if (map.getZoom() >= 14) for (const b of res.barriers) { addBarrier(b); n['x']++; }   // erst ab Zoom 14, damit die Übersicht ruhig bleibt
+  if (map.getZoom() >= 14) for (const g of res.gaps) { addGap(g); n['g']++; }
   const osmDone = needed.filter(t => t.osmState === 'done').length, cntDone = needed.filter(t => t.cntState === 'done').length;
   const complete = osmDone === needed.length && cntDone === needed.length;
   setStatus(`Autofrei ${n['1']} · langsam ${n['1b']} · ruhig ${n['2']} · mäßig ${n['3']} · spürbar ${n['4']} · viel ${n['5']} · Belag ungeeignet ${n['6']}. `
@@ -2695,10 +2809,11 @@ function initLegend() {
   for (const c of CLASSES) {
     const sw = c.col2 ? `repeating-linear-gradient(90deg, ${c.col} 0 6px, ${c.col2} 6px 12px)`
       : c.barrier ? `linear-gradient(#fff,#fff) center/8px 2px no-repeat, radial-gradient(circle, ${c.col} 0 6px, #fff 6.5px 7.5px, transparent 8px) center/16px 16px no-repeat`
+      : c.gap ? `radial-gradient(circle, ${c.col} 0 2px, transparent 2.5px) 0 50%/8px 8px repeat-x`
       : c.marker ? `repeating-linear-gradient(90deg, ${c.col} 0 3px, transparent 3px 8px)`
       : c.dash ? `repeating-linear-gradient(90deg, ${c.col} 0 8px, transparent 8px 13px)`
       : c.col;
-    row('cls' + c.id, `background:${sw};height:${c.barrier ? 16 : Math.max(4, c.weight)}px`, c.name, c.hint, !hidden.includes(c.id), on => {
+    row('cls' + c.id, `background:${sw};height:${c.barrier ? 16 : c.gap ? 8 : Math.max(4, c.weight)}px`, c.name, c.hint, !hidden.includes(c.id), on => {
       toggleLayer(groups[c.id], on);
       prefs.set({ hidden: CLASSES.filter(x => !$('cls' + x.id).checked).map(x => x.id) });
       scheduleCheck(0);
@@ -2904,6 +3019,19 @@ function selfTest() {
     way(43, { highway: 'residential' }, [[48.0515, 11.002], [48.0515, 11.0]]),
     way(44, { highway: 'service', access: 'private' }, [[48.05, 11.0], [48.0515, 11.0]])], []);
   eq('Hofzufahrt mit kurzem Umweg: kein Zeichen', area5.barriers.length, 0);
+  // Schotter-Lücke: Feldweg (grade2) zwischen zwei Gemeindestraßen ohne guten Umweg in der Nähe
+  const area6 = classifyArea([way(51, { highway: 'unclassified' }, [[48.06, 11.0], [48.06, 11.01]]),
+    way(52, { highway: 'track', tracktype: 'grade2' }, [[48.06, 11.01], [48.06, 11.016]]),
+    way(53, { highway: 'unclassified' }, [[48.06, 11.016], [48.07, 11.016]])], []);
+  eq('Schotter-Lücke erkannt', area6.gaps.map(g => g.ws.map(w => w.el.id)), [[52]]);
+  // dieselbe Lücke, aber eine asphaltierte Straße direkt daneben: kein Zeichen
+  const area7 = classifyArea([way(61, { highway: 'unclassified' }, [[48.08, 11.0], [48.08, 11.01]]),
+    way(62, { highway: 'track', tracktype: 'grade2' }, [[48.08, 11.01], [48.08, 11.016]]),
+    way(63, { highway: 'unclassified' }, [[48.08, 11.016], [48.09, 11.016]]),
+    way(64, { highway: 'residential' }, [[48.08, 11.01], [48.0805, 11.013], [48.08, 11.016]])], []);
+  eq('Schotter-Lücke mit Asphalt daneben: kein Zeichen', area7.gaps.length, 0);
+  eq('Langer Feldweg ist keine Lücke', classifyArea([way(71, { highway: 'unclassified' }, [[48.1, 11.0], [48.1, 11.01]]),
+    way(72, { highway: 'track' }, [[48.1, 11.01], [48.1, 11.03]]), way(73, { highway: 'unclassified' }, [[48.1, 11.03], [48.11, 11.03]])], []).gaps.length, 0);
   // Umleitung einsetzen ohne Sackgasse: alter Track geradeaus, neue Route biegt bei 11,015 ab und mündet bei 11,025 wieder ein
   const straight = []; for (let i = 0; i <= 40; i++) straight.push([48, 11 + i * 0.001]);
   const detour = [...straight.slice(5, 16), [48.002, 11.017], [48.003, 11.02], [48.002, 11.023], ...straight.slice(25, 36)];
